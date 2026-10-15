@@ -1,0 +1,371 @@
+// Grannis Kitchen CRM — Phase 1: Foundation & Authentication
+// Learn more about the schema: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  AGENT
+}
+
+enum AgentStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// Call-center users. Both admins and agents authenticate through this table;
+// `role` drives server-side authorization everywhere in the app.
+model User {
+  id           String      @id @default(cuid())
+  name         String
+  email        String      @unique
+  passwordHash String
+  role         Role        @default(AGENT)
+  agentStatus  AgentStatus @default(ACTIVE)
+  // Separate from agentStatus (which gates login/account enablement): this
+  // tracks whether the agent is currently working right now, so the admin
+  // can pull someone out of new-lead rotation for a break/day off without
+  // touching their account or call history.
+  onDuty       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  auditLogs          AuditLog[]
+  assignedCustomers  Customer[]
+  customerNotes      CustomerNote[]
+  callLogs           CallLog[]
+  callbacks          Callback[]
+  dailyAssignments   DailyAssignment[]
+  campaigns          Campaign[]
+  shopifyConnections ShopifyConnection[]
+
+  @@index([role])
+}
+
+// Configurable status/recontact rules (spec section 3). Seeded with Grannis
+// Kitchen defaults; editable by an admin in Settings without a code change.
+model StatusRule {
+  id                String   @id @default(cuid())
+  key               String   @unique // e.g. "NOT_INTERESTED", "ALREADY_USING"
+  label             String
+  description       String?
+  recontactDays     Int? // null = no automatic recontact (e.g. Not Interested, Do Not Call Again)
+  isBlacklist       Boolean  @default(false)
+  isCallingEligible Boolean  @default(true)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  customers Customer[]
+}
+
+// Generic key/value settings store backing the Settings framework, used for
+// values like the daily lead target (130) and the balanced-mix defaults.
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+// Immutable record of important administrative actions (reassignment,
+// blacklist changes, bulk imports, etc.) per spec section 24.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  actor      User     @relation(fields: [actorId], references: [id])
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([targetType, targetId])
+}
+
+// Where a record originated. Both CSV and Shopify are future ingestion
+// phases; SEED is the dummy data used while those are being built.
+enum DataSource {
+  SEED
+  CSV
+  SHOPIFY
+}
+
+// Master customer record (spec section 22). Commerce metrics (totalOrders,
+// lifetimeValue, etc.) are derived from Order/OrderItem, not independently
+// edited, so they stay consistent with purchase history.
+model Customer {
+  id                String     @id @default(cuid())
+  source            DataSource @default(SEED)
+  shopifyCustomerId String?    @unique
+
+  name    String
+  phone   String  @unique
+  email   String?
+  address String?
+  city    String?
+
+  customerSince       DateTime  @default(now())
+  totalOrders         Int       @default(0)
+  lifetimeValue       Decimal   @default(0) @db.Decimal(12, 2)
+  averageOrderValue   Decimal   @default(0) @db.Decimal(12, 2)
+  firstOrderDate      DateTime?
+  lastOrderDate       DateTime?
+  averageReorderDays  Int?
+  expectedReorderDate DateTime?
+
+  currentStatusKey String     @default("NO_ANSWER")
+  currentStatus    StatusRule @relation(fields: [currentStatusKey], references: [key])
+  callingEligible  Boolean    @default(true)
+  blacklisted      Boolean    @default(false)
+
+  assignedAgentId String?
+  assignedAgent   User?   @relation(fields: [assignedAgentId], references: [id])
+
+  // Placeholders until the Segmentation & Scoring phase computes real values.
+  segment       String?
+  priorityScore Int?
+
+  lastCallDate        DateTime?
+  lastCallOutcome     String?
+  nextContactDate     DateTime?
+  attemptCount        Int       @default(0)
+  deliverySuccessRate Decimal?  @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders           Order[]
+  notes            CustomerNote[]
+  callLogs         CallLog[]
+  callbacks        Callback[]
+  dailyAssignments DailyAssignment[]
+  campaignMembers  CampaignMember[]
+
+  @@index([assignedAgentId])
+  @@index([currentStatusKey])
+  @@index([nextContactDate])
+  @@index([blacklisted])
+}
+
+model Product {
+  id               String  @id @default(cuid())
+  shopifyProductId String? @unique
+  name             String
+  sku              String? @unique
+  price            Decimal @db.Decimal(12, 2)
+  category         String?
+  isBundle         Boolean @default(false)
+
+  orderItems OrderItem[]
+}
+
+model Order {
+  id             String     @id @default(cuid())
+  shopifyOrderId String?    @unique
+  source         DataSource @default(SEED)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  orderDate      DateTime
+  totalAmount    Decimal  @db.Decimal(12, 2)
+  deliveryStatus String   @default("DELIVERED")
+
+  createdAt DateTime @default(now())
+
+  items            OrderItem[]
+  resultingCallLog CallLog?
+
+  @@index([customerId])
+  @@index([orderDate])
+}
+
+model OrderItem {
+  id String @id @default(cuid())
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+
+  quantity  Int
+  unitPrice Decimal @db.Decimal(12, 2)
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+// Immutable, append-only agent/manager notes on a customer.
+model CustomerNote {
+  id String @id @default(cuid())
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id])
+
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([customerId])
+}
+
+// Immutable history of every call attempt (spec section 14). Never updated
+// or deleted — recording a new outcome always appends a new row.
+model CallLog {
+  id String @id @default(cuid())
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  agentId String
+  agent   User   @relation(fields: [agentId], references: [id])
+
+  attemptNumber       Int
+  outcomeKey          String
+  notes               String?
+  callDurationSeconds Int?
+
+  resultingOrderId String? @unique
+  resultingOrder   Order?  @relation(fields: [resultingOrderId], references: [id])
+
+  createdAt DateTime  @default(now())
+  callback  Callback?
+
+  @@index([customerId])
+  @@index([agentId])
+}
+
+// Scheduled follow-up tasks, auto-created from a call outcome that has a
+// recontactDays value (spec section 16).
+model Callback {
+  id String @id @default(cuid())
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  agentId String?
+  agent   User?   @relation(fields: [agentId], references: [id])
+
+  dueDate     DateTime
+  completed   Boolean   @default(false)
+  completedAt DateTime?
+
+  sourceCallLogId String?  @unique
+  sourceCallLog   CallLog? @relation(fields: [sourceCallLogId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([customerId])
+  @@index([agentId])
+  @@index([dueDate])
+}
+
+// One agent's daily allocation of a customer (spec §5/§6). A customer has at
+// most one PENDING assignment at a time — enforced in application logic
+// (src/lib/assignment.ts), not a DB constraint, so an admin override can
+// still create a second one deliberately.
+model DailyAssignment {
+  id String @id @default(cuid())
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  agentId String
+  agent   User   @relation(fields: [agentId], references: [id])
+
+  assignDate   DateTime  @db.Date
+  leadCategory String
+  status       String    @default("PENDING") // PENDING | COMPLETED | CANCELLED
+  completedAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([agentId, assignDate])
+  @@index([customerId, status])
+  @@index([assignDate])
+}
+
+// Targeted customer campaign (spec §17). Membership can be seeded from a
+// segment filter at creation time and/or added to manually afterward.
+model Campaign {
+  id          String  @id @default(cuid())
+  name        String
+  type        String?
+  description String?
+
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members CampaignMember[]
+}
+
+model CampaignMember {
+  id String @id @default(cuid())
+
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  addedAt DateTime @default(now())
+
+  @@unique([campaignId, customerId])
+  @@index([customerId])
+}
+
+// A connected Shopify store's OAuth credentials (spec §11A). One row per
+// connected store; single-store deployments will only ever have one.
+model ShopifyConnection {
+  id          String   @id @default(cuid())
+  shopDomain  String   @unique
+  accessToken String
+  scope       String
+  connectedAt DateTime @default(now())
+
+  connectedById String
+  connectedBy   User   @relation(fields: [connectedById], references: [id])
+
+  syncLogs ShopifySyncLog[]
+}
+
+enum ShopifySyncStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+// Sync run history shown in the admin UI (spec §11A: "show sync status and
+// errors", "show last successful sync time").
+model ShopifySyncLog {
+  id String @id @default(cuid())
+
+  connectionId String
+  connection   ShopifyConnection @relation(fields: [connectionId], references: [id])
+
+  syncType String // CUSTOMERS | PRODUCTS | ORDERS | FULL
+  status   ShopifySyncStatus @default(RUNNING)
+
+  recordsProcessed Int     @default(0)
+  errorMessage     String?
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  @@index([connectionId, startedAt])
+}
