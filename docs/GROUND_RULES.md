@@ -9,5 +9,5 @@
 7. Every important change (assignments, Stop-list moves, settings, downloads, undo) is written to the audit log.
 8. Nothing is hard-coded that docs/REQUIREMENTS.md calls a "setting": put it in Settings with the default from the requirements.
 9. Small steps: one task at a time, reviewable commits with clear messages.
-10. Do not delete or overwrite the existing sample data or demo users until I ask for the go-live data reset.
+10. The live system holds real data. Never delete, reset, truncate or overwrite existing customers, orders, call history, users or settings, and never run seed or import scripts that do so. Any sample or demo rows that still exist are only flagged, never removed. Moving to the new features is additive and switch by switch, as described in docs/PLAN.md section 13.
 11. The business requirements are in docs/REQUIREMENTS.md. Read the relevant sections before each task, and tell me if the code or my request conflicts with them.
