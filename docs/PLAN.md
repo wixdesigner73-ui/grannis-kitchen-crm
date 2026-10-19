@@ -74,7 +74,7 @@ Status: PLAN ONLY. No code has been changed. Nothing here is built until you say
 | Exists | Shopify OAuth + sync (`src/lib/shopify/*`, `src/app/api/shopify/webhooks/route.ts`) writes `Order` rows from Shopify (`source SHOPIFY`). |
 | Must change | Etaps becomes the single order record. Shopify-synced orders also appear in etaps (invoices `#12xxxx`), so Shopify order sync would create duplicates and double revenue. |
 | New | Identity by phone in E.164 (section 4 of this plan). |
-| Conflict | **Shopify order sync vs etaps ledger.** Recommend: keep Shopify product/customer sync if wanted, switch OFF Shopify order sync and the `orders/create` webhook once the ledger is live (or, later, use it only as a "live website order" signal as the requirements suggest). Needs your decision (question Q9). |
+| Conflict | **Shopify order sync vs etaps ledger.** Recommend: keep Shopify product/customer sync if wanted, switch OFF Shopify order sync and the `orders/create` webhook once the ledger is live (or, later, use it only as a "live website order" signal as the requirements suggest). Decided by the Owner (Q9): switch the Shopify order sync and webhook off only AFTER the ledger switch is on and the Owner has confirmed that website orders appear in etaps. |
 
 ### Section 3 Reports from etaps
 | | |
@@ -315,7 +315,7 @@ model ReportUpload {            // one row per file the manager uploads (or emai
   mappingVersion String         // which column mapping was used
   forcedById String?  forcedNote String?   // manager override of a wrong-day warning
   uploadedById String?  uploadedAt DateTime @default(now())
-  raw Bytes?                    // original file kept for re-checking (retention decided in Q)
+  raw Bytes?                    // original file kept 90 days for re-checking (Q11), then a nightly job sets it to null; the summary row and issues stay. This is the only automatic deletion in the plan and it removes only our own stored copy of an uploaded file, never business data
   issues ReportRowIssue[]
   @@index([kind, uploadedAt])  @@unique([kind, sha256])
 }
@@ -394,7 +394,7 @@ Owner-only data (`AgentCost`, margin, overtime rate) lives in its own table or s
 | M5 | `etaps_tables` | `ReportUpload`, `ReportRowIssue`, `EtapsUser`, `OrderStatusMap` (+ initial rows from the template once seen), `TestPhone` (seed `+923222222222`). | New tables only. |
 | M6 | `calls_and_dispositions` | CallLog columns (`calledAt` = `createdAt`), StatusRule columns, add WRONG_NUMBER and COMPLAINT rules with `ON CONFLICT DO NOTHING`. Customer pause fields. | Existing call logs keep working. `calledAt` is copied from `createdAt`; `result` is inferred (NO_ANSWER->NO_ANSWER, BUSY->BUSY, any other disposition->CONNECTED) and marked `resultInferred = true`. The existing `StatusRule` rows are NOT changed: only new nullable columns are added and the two new rules (WRONG_NUMBER, COMPLAINT) are inserted only if absent. The new default pause values are applied only when the Owner presses "apply the agreed defaults" in Settings (T9), so rules the Owner has edited are never overwritten. Flag F5. |
 | M7 | `stop_list_pending_sales` | `StopListEntry` (+ partial unique), `PendingSale`; one DONT_CALL_AGAIN entry added per `Customer.blacklisted = true`, note "migrated". | Blacklisted customers stay blocked; nobody is unblocked. Flag F6. |
-| M8 | `ownership_calendar` | `CustomerOwnership`, `OwnershipUpload`, `DutySchedule` (+ default rows: agents Mon to Sat 09:00 to 18:00, operator 7 days, hours TBD), `CalendarClosure`, `DailyAssignment` new columns, `CallDraft`, `AgentCost`, `LoginAttempt`. The partial unique index "one PENDING assignment per customer" is created only if the live data has no violation (conditional `DO` block); otherwise it is skipped, the violations are listed, and the rule is enforced in code until they clear naturally. | Existing `assignedAgentId` values are NOT turned into ownership (they were set by the old engine, not by a manager list; see 7A). Flag F7. |
+| M8a / M8b | `ownership_calendar`, built as two migrations: **M8a** (with T17) = `DutySchedule`, `CalendarClosure` only; **M8b** (with T12/T14) = everything else listed here | `CustomerOwnership`, `OwnershipUpload`, `DutySchedule` (+ default rows: agents Mon to Sat 09:00 to 18:00, operator 7 days, hours TBD), `CalendarClosure`, `DailyAssignment` new columns, `CallDraft`, `AgentCost`, `LoginAttempt`. The partial unique index "one PENDING assignment per customer" is created only if the live data has no violation (conditional `DO` block); otherwise it is skipped, the violations are listed, and the rule is enforced in code until they clear naturally. | Existing `assignedAgentId` values are NOT turned into ownership (they were set by the old engine, not by a manager list; see 7A). Flag F7. |
 | (no M9) | There is **no** cleanup migration. | Deprecated columns and the `ADMIN` role value stay forever. | Nothing is dropped. |
 
 How existing data is preserved: no migration deletes or alters an existing value; the only data-writing statements fill NEW columns or insert NEW rows; unique indexes are created only after conflicts are set aside; every migration is rehearsed on a restored copy of the live backup on this PC (section 13.4) with before/after row counts and checksums before it is ever released. The live database is only changed when Railway runs `prisma migrate deploy` at start-up of a release that passed the release gate (13.2). I never connect to it.
@@ -566,7 +566,7 @@ Result: `CONFIRMED`, `matchedOrderId`, credit to the sale's agent. Commission is
 **Rules, in order, each producing a coded reason (all reasons are collected, not just the first):**
 1. `INVALID_PHONE`, `TEST_PHONE`.
 2. `STOP_LIST` (one reason per active entry, with reason text).
-3. `PENDING_SALE` (a PENDING sale exists).
+3. `PENDING_SALE` (a PENDING sale exists). **Transitional rule `LEGACY_CALL_SALE`** (until pending sales are switched on, T10): a non-voided call with outcome ORDERED, or a call-created order (`isSynthetic`), within `RECENT_ORDER_DAYS` also blocks both channels, so the live agent's fresh conversions are never messaged (section 12, bridge 1).
 4. `RECENT_ORDER` (any channel, any status except cancelled/returned: last order within N days) and `ORDER_IN_PROGRESS` (open order exists).
 5. `RECENTLY_CALLED` (a non-voided call within N days; for the owner-agent's own callback this rule does not apply).
 6. `WEBSITE_WAIT` (disposition Order from Website, 5 working days) and other `PAUSED` reasons (Not Interested 60, Already Using 20, No Answer streak 7, Details on WhatsApp 3 for WhatsApp only), each with the date they end and which channel(s) they block.
@@ -698,35 +698,46 @@ New action names: `LOGIN_FAILED`, `LOGIN_LOCKED`, `PASSWORD_CHANGED`, `PASSWORD_
 **Needs the real etaps files (can be started with synthetic fixtures, finished with real ones):** report column names and aliases, date format, file stamp location, status words (`OrderStatusMap`), Created By usernames, product text format and the cut-off marker, the call-log export (date, time, agent, disposition, duration) and its quality, the WhatsApp bulk-sender format (step 6 only).
 **Does not need them:** time and calendar helpers, phone rule, roles/permissions, settings registry, audit helper, security fixes, Stop list, disposition rules, pending sales and matcher (works on any `Order` shape), eligibility function, ownership and bulk upload, list generation, call workspace, capacity basic, tests infrastructure.
 
-Order differs slightly from REQUIREMENTS section 13 (foundations first, step 4 split). Each task is one reviewable commit group; I stop after each for your "go".
+Order differs from REQUIREMENTS section 13 (foundations first, step 4 split, and, by the owner's decision, the WhatsApp daily file (T17) comes before pending sales, ownership, lists, the call workspace and the reports). Each task is one reviewable commit group; I stop after each for your "go".
+
+**First milestone, in build order:** T0a (done, commit `c9f7672`), T0, T1, T2, T4a, T5a, T6, T7, T8, T9, T11, T17. T4a and T5a are the smallest slices of roles and settings that the others need (the WhatsApp operator role and login, the audit helper, the settings registry and the switches). The table below is in build order; T3, T4b and T5b come straight after the milestone.
 
 | # | Task | Tests | Size | Needs real files? |
 |---|---|---|---|---|
-| T0a | **`scripts/backup-db.ps1`** (specification in 13.3) + `*.dump` in `.gitignore` + a written restore-test checklist (13.4). First task, because nothing can be released without it. | script tested on the local dev DB only | S | No |
-| T0 | Dev database on this PC + `.env` + DB safety guard (refuses non-local `DATABASE_URL`; also guards `prisma/seed.ts` and `prisma/import-real-data.ts`, which delete or overwrite data) + test runner (Vitest, per the Next.js testing guide) + `npm run typecheck/test/lint` + automated migration-safety scan (3.6) + `engines` Node version + `/samples` in `.gitignore` | smoke test | M | No |
+| T0a | **DONE (commit `c9f7672`):** `scripts/backup-db.ps1` (specification in 13.3) and `docs/BACKUP.md`. Still open from this task: test against the local PostgreSQL once installed, `*.dump` line in `.gitignore` (moved to T0), the restore-test checklist (13.4) | script tested with a fake URL; real dump test waits for local PostgreSQL | S | No |
+| T0 | Dev database on this PC + `.env` + DB safety guard (refuses non-local `DATABASE_URL`; also guards `prisma/seed.ts` and `prisma/import-real-data.ts`, which delete or overwrite data) + test runner (Vitest, per the Next.js testing guide) + `npm run typecheck/test/lint` + automated migration-safety scan (3.6) + `engines` pinned to the Node major that Railway uses (Q13; the Owner reads it from Railway's build log) + `/samples` and `*.dump` in `.gitignore` | smoke test | M | No |
 | T1 | `time.ts`, `calendar.ts` (+ fixing `today()` copies) | ~40 | M | No |
 | T2 | `phone.ts` + migration M3 + wire into CSV import, customer edit, Shopify | ~40 | M | No |
-| T3 | Security basics: login lockout + equal-time compare, change-password, reset-password, `sessionVersion`, input validation (zod) on all existing actions, CSV import in batches with size cap, security headers, health check | ~30 | M | No |
-| T4 | Roles + permissions + `dal` + `proxy` + DB-backed session check + row scoping + static "every action is guarded" test + migration M1 (no data migration for roles; `ADMIN` is treated as `OWNER` in code, 8.1) + user management UI | ~35 | L | No |
-| T5 | Settings registry + `writeAudit` + settings pages (owner-only keys, validation) | ~20 | M | No |
-| T6 | Order ledger migration (M4/M5), `classifyOrder`, `groupPurchases`, new `recomputeCustomerAggregates` written beside the old one (the old definition stays active until the ledger switch). The live "Ordered" outcome keeps creating its order until the pending-sales switch (T10, 13.6); nothing is removed here | ~35 | L | No (uses `Order` shape); the switch itself waits |
-| T7 | Etaps parsing + mapping layer + validation + window checks + `planUpsert` (pure, fixtures) | ~60 | L | **Partly** (placeholders until real files) |
-| T8 | Upload screens, upload history, username mapping UI, status-word UI, invalid-phone fix screen, "late report" status, reclassification job | ~15 + Playwright | L | Yes for final defaults |
+| T4a | **Roles, the slice the milestone needs:** migration M1, `permissions.ts`, `effectiveRole()` (`ADMIN` = `OWNER` in code, no data change, 8.1), DB-backed session check in `dal.ts`, `proxy.ts` homes for the four roles (`/whatsapp` for the WhatsApp operator), user-management screen (the Owner creates the Manager and the WhatsApp operator; no user is ever deleted), `requirePermission` on every NEW action. Existing actions keep their current checks (ADMIN passes as OWNER) until T4b | ~25 | M | No |
+| T5a | **Settings core, the slice the milestone needs:** registry with validation and owner-only flag, `writeAudit` helper (before/after), a minimal Settings page for the keys used by T6 to T17, the switches (`LEDGER_MODE` and so on, all OFF), the three existing settings moved into the registry with unchanged values | ~15 | S | No |
+| T6 | Order ledger migration (M4/M5), `classifyOrder`, `groupPurchases` (24 hours from the FIRST order of a group, Q4), new `recomputeCustomerAggregates` written beside the old one (the old definition stays active until the ledger switch). The live "Ordered" outcome keeps creating its order until the pending-sales switch (T10, 13.6); nothing is removed here. Read-only count of leftover `source = 'SEED'` customers on the restored copy | ~35 | L | No (uses `Order` shape); the switch itself waits |
+| T7 | Etaps parsing + mapping layer + validation + window checks + `planUpsert` (pure, fixtures); `adoptLegacyOrders` (3.5) | ~60 | L | **Partly** (placeholders until real files) |
+| T8 | Upload screens, upload history, username mapping UI, status-word UI, invalid-phone fix screen, "late report" status, reclassification job, legacy-adoption preview. Original uploaded files are kept in `ReportUpload.raw` for 90 days (Q11); a nightly job then sets `raw` to null (the summary row stays) | ~15 + Playwright | L | Yes for final defaults |
 | T9 | Disposition rules extension (M6) + Stop list (M7) + manager Stop list screen + download (audited) | ~30 | M | No |
-| T10 | Pending sales (M7) + `matchPendingSales` + nightly expiry job + manager lists | ~35 | M | No |
-| T11 | `evaluateEligibility` + explain page | ~50 | M | No |
-| T12 | Ownership: bulk upload with preview, release job, day-45 warning list, manager screen (M8) | ~30 | L | No |
-| T13 | Duty hours / holidays / leave UI, daily list generation with calendar + lock against double runs + value placeholder ranking | ~30 | L | No |
+| T11 | `evaluateEligibility` + `isDueForReorder` + explain page; includes the transitional `LEGACY_CALL_SALE` rule (section 7) until T10 exists | ~50 | M | No |
+| T17 | **WhatsApp module, moved forward (owner decision).** WhatsApp operator login and `/whatsapp` dashboard (role from T4a); daily "due for reorder" list built with `evaluateEligibility` (channel WHATSAPP) and `isDueForReorder`; daily file with a configurable column layout (real bulk-sender format still unknown); "mark batch as sent"; operator calendar only (migration M8a: `DutySchedule`/`CalendarClosure` for the WhatsApp scope, default 7 days including Sunday, hours set by the manager); WhatsApp STOP reply goes to the Stop list (the operator may add only that reason); 10 per cent control group (selection rule in the unclear-points defaults, 16); 7-day WhatsApp credit; a small guarded change in the old assignment engine so a customer already in today's WhatsApp batch is not given to an agent (only when WhatsApp mode is ON). Bridges and release conditions are in 12 below and 12A | ~35 | XL | **Yes** (bulk-sender format; real ledger data) |
+| T3 | Security basics (right after the milestone): login lockout + equal-time compare, change-password, reset-password, `sessionVersion`, input validation (zod) on all existing actions, CSV import in batches with size cap, security headers, health check | ~30 | M | No |
+| T4b | Rest of roles: row scoping so agents see only their own customers (Q8: minimal card from phone search), static "every action is guarded" test, existing actions moved to `requirePermission`, full permission matrix (8.2) | ~25 | M | No |
+| T5b | Rest of settings: all registry keys, owner-only cost settings, disposition-rule "apply the agreed defaults" button (T9 data), audit viewer | ~15 | M | No |
+| T10 | Pending sales (M7) + `matchPendingSales` + nightly expiry job + manager lists; removes the `LEGACY_CALL_SALE` bridge when switched on | ~35 | M | No |
+| T12 | Ownership: bulk upload with preview, release job, day-45 warning list, manager screen (M8b) | ~30 | L | No |
+| T13 | Duty hours / holidays / leave UI for agents, daily list generation with calendar + lock against double runs + value placeholder ranking | ~30 | L | No |
 | T14 | Agent call workspace (section 11) | ~40 + Playwright | XL | No |
 | T15 | Commission and progress reports, return rate, top-up, basic Capacity card, HR evidence export | ~25 | L | No (accurate only with real data) |
 | T16 | Etaps call-history importer | ~20 | M | **Yes** |
-| T17 | WhatsApp module (batches, daily file with configurable layout, operator dashboard, control group, credit) | ~30 | L | **Yes** (format) |
 | T18 | Email intake (Apps Script guide, secret key, test button, late alert) | ~15 | M | Yes (compare with manual for 1 to 2 weeks) |
 | T19 | Learning: best-time-to-call, expected value model, capacity forecast and cost-benefit | ~40 | XL | After 4 to 6 weeks of real data |
-| T20 | Additive cut-over runbook and the switches (ledger, rules, pending sales, lists, workspace) with before/after reports and release checklist (section 13); **no deletion or reset tooling** | ~10 | M | No (switching on waits for real files) |
+| T20 | Additive cut-over runbook and the switches (ledger, rules, pending sales, lists, workspace, WhatsApp) with before/after reports and release checklist (section 13); **no deletion or reset tooling** | ~10 | M | No (switching on waits for real files) |
 
-Rough total before WhatsApp/learning: about 6 to 8 weeks of focused work for one developer; shorter if some items (HR report, capacity extras) are deferred. These are estimates, not promises.
-Interleaved hardening: Shopify order sync switched off or re-keyed (T6 decision Q9), `railway.json` health check (T3), `xlsx` replacement (T7), `seed.ts` and `import-real-data.ts` host guard (T0).
+Rough size of the first milestone (T0 to T17): about 4 to 6 weeks of focused work for one developer. Everything after it: another 4 to 6 weeks, before learning. These are estimates, not promises.
+Interleaved hardening: the Shopify order sync and the `orders/create` webhook are switched off only after the ledger switch is on and you have confirmed that website orders appear in etaps (Q9, decided), `railway.json` health check (T3), `xlsx` replacement (T7), `seed.ts` and `import-real-data.ts` host guard (T0).
+
+**Bridges needed because T17 now comes before T10, T12, T13, T14 and T15** (each is removed or replaced when the later task is switched on):
+1. **No pending sales yet (T10).** The live agent's "Ordered" outcome still creates the old call-created order and a call log with outcome ORDERED. After the ledger switch those call-created orders no longer count as orders, so without a stand-in a customer the agent has just converted could receive a WhatsApp message. The eligibility function therefore has a transitional rule `LEGACY_CALL_SALE`: a non-voided call with outcome ORDERED, or a call-created order, within `RECENT_ORDER_DAYS` blocks both channels. It disappears when pending sales are switched on.
+2. **No ownership yet (T12).** The owner-protection rule (7A) has no data, so an agent's regular customers would not be protected from WhatsApp. The old `assignedAgentId` is not used as a stand-in (it was set by the old engine and covers nearly everyone). **Release condition for the first real WhatsApp file:** either the agents' regular-customer lists have been uploaded (T12) or you explicitly accept that risk (Q16).
+3. **Old agent lists (T13 not built).** Agent lists still come from the old engine. The WhatsApp list is built after the agent lists exist for the day, excludes anyone in today's pending assignments, and the old engine excludes anyone already in today's WhatsApp batch (the guarded change in T17).
+4. **Calendar.** Only the WhatsApp operator's calendar exists (M8a); the agents' calendar screens arrive with T13. Until then the old duty toggle (`onDuty`) is unchanged.
+5. **Roles and settings.** Only the slices needed (T4a, T5a). Row scoping of agent screens (T4b) and the security basics (T3) follow immediately after the milestone, before T10, T12, T13, T14, T15.
 
 ---
 
@@ -740,26 +751,28 @@ Interleaved hardening: Shopify order sync switched off or re-keyed (T6 decision 
 | T0 tooling, guards, tests | No runtime change | Yes (no behaviour change; ships with the next release) | No |
 | T1 time and calendar helpers | Yes, one visible fix: the "day" now rolls at Karachi midnight, not at 05:00 | Yes, after review and announcing the fix to the agent | No |
 | T2 phone rule + M3 | Slightly stricter phone checking in customer edit and CSV import | Yes (migration additive, rehearsed on the restored copy first) | No |
-| T3 security basics | Yes: login lockout, validation messages, headers, health check | Yes, with care: CSP first in report-only mode; validation tested against what the live agent actually enters; lockout is time-based so the Owner cannot be locked out for good | No |
-| T4 roles and permissions | Possible (all logins pass through it) | **Only** with `ADMIN` = `OWNER` in code, tested on the restored copy with the real admin and an agent account; released alone | No |
-| T5 settings registry | New Settings pages; old settings keep working | Yes | No |
+| T4a roles, minimal slice | Possible (all logins pass through it) | **Only** with `ADMIN` = `OWNER` in code, tested on the restored copy with the real admin and an agent account; released alone | No |
+| T5a settings core + switches | New Settings page; old settings keep working; all switches OFF | Yes | No |
 | T6 order ledger schema (M4, M5) + new calculations beside the old ones | No (switch OFF; old totals and the "Ordered" outcome unchanged) | Schema and code: yes. **Ledger switch: wait** | Status-word map and classification defaults need the real files before the switch |
 | T7 etaps parsing library (pure code) | No (not wired in) | Yes (nothing calls it) | Default column names and status words are placeholders: **do not enable for production use until checked against the real files** |
-| T8 upload screens, username mapping, invalid-phone screen | New manager screens only | May be deployed hidden for the Owner | **Wait** before the first real upload |
+| T8 upload screens, username mapping, invalid-phone screen, legacy-adoption preview | New manager screens only | May be deployed hidden for the Owner | **Wait** before the first real upload |
 | T9 Stop list + disposition rule extension (M6, M7) | Yes when switched on (new outcomes Wrong Number, Complaint, new pause defaults) | Schema and screens: yes. **Rules switch: wait** for your approval and a short briefing of the agent | No |
+| T11 eligibility function + explain page | Explain page is read-only; function unused until the WhatsApp list (T17) or the lists switch | Yes | No (real use needs T8 data) |
+| T17 WhatsApp module (moved forward) | New WhatsApp operator screens and accounts; one small guarded change in the old assignment engine (only when WhatsApp mode is ON) | Schema (M8a) and screens: yes, WhatsApp mode OFF. **The first real daily file waits for ALL of:** ledger switch ON with real etaps data loaded and checked (T8); you have confirmed website orders appear in etaps (Q9); the Stop list backfill and rules switch done (T9); the real bulk-sender file format (layout only); agents' regular-customer lists uploaded (T12) or your explicit acceptance of the risk (Q16); the bridge rules in section 12 in place | **Yes** (ledger data and bulk-sender format) |
+| T3 security basics | Yes: login lockout, validation messages, headers, health check | Yes, with care: CSP first in report-only mode; validation tested against what the live agent actually enters; lockout is time-based so the Owner cannot be locked out for good | No |
+| T4b agent row scoping, full permission matrix | Yes: an agent can no longer open another agent's customer; the live agent's own screens must be tested | Yes, after testing the live agent's normal path on the restored copy | No |
+| T5b settings, rest | New Settings pages; owner-only cost settings | Yes | No |
 | T10 pending sales and matching | Yes: "Ordered" stops creating an order and creates a pending sale | **Wait**: useless and harmful without working report uploads (every sale would expire) | **Yes** |
-| T11 eligibility function + explain page | Explain page is read-only; function unused until the lists switch | Yes | No (lists use it only after T8) |
 | T12 ownership | Manager screens only; the old auto-assignment stays until the lists switch | Yes (adds data only after the manager's upload) | No |
 | T13 new daily lists | Yes: replaces how lists are built | **Wait** (the rules use etaps orders) | **Yes** |
 | T14 call workspace | Yes: new popup flow | **Wait** until T10 and T13 are switched on (it relies on pending sales); can be previewed by the Owner earlier | After T8 and T10 |
 | T15 commission, progress, capacity reports | New reports | **Wait** (numbers are only meaningful with real ledger data) | **Yes** |
 | T16 call-history importer | Adds history rows | **Wait** | **Yes** (export format) |
-| T17 WhatsApp module | New operator screens | **Wait** | **Yes** (bulk-sender format) |
 | T18 email intake | Off by default | **Wait** (1 to 2 weeks of manual comparison first) | **Yes** |
 | T19 learning | Changes list order | **Wait** (4 to 6 weeks of real data) | **Yes** |
 | T20 runbook and switches | Switching changes behaviour | Tooling: yes. **Each switch waits** for its prerequisites above | Yes for the ledger switch |
 
-At every step the old screens and rules keep working until their switch is turned on, and a code rollback (redeploy of the previous snapshot) is possible because the schema only ever grows.
+Rows are in build order. The first milestone is T0a, T0, T1, T2, T4a, T5a, T6, T7, T8, T9, T11, T17; T3, T4b and T5b follow it. At every step the old screens and rules keep working until their switch is turned on, and a code rollback (redeploy of the previous snapshot) is possible because the schema only ever grows.
 
 ---
 
@@ -920,6 +933,7 @@ Additional issues found while reading (not on your list):
 10. **Single developer / long build:** tasks are small and independently reviewable to keep risk low.
 
 ### Unclear or contradictory points in REQUIREMENTS.md
+*(Points 1 to 14: the Owner said "use your defaults", so the assumption written in each point is now the agreed default. Points 15 and 16 wait for the Owner's answers to Q3 and the sample files.)*
 1. Section 3 says the daily list is built after "the previous day's report is loaded", but section 7C says Monday's list includes Sunday. That works only if the Sunday daily file arrives Monday before 07:00; confirm that is acceptable (the "report is late" banner covers it).
 2. Section 4 "both orders kept for revenue until status says otherwise" vs the 24-hour merge: which order's status governs reorder timing if one is cancelled and the other delivered? I assume the group is final only when all are final, and "last countable order" ignores cancelled ones.
 3. Section 5.1 "Day" = working day, but whose calendar for WhatsApp pauses (agents' or operator's)? I assume WhatsApp pauses use the operator calendar, call pauses the agent calendar.
@@ -940,16 +954,17 @@ Additional issues found while reading (not on your list):
 ### Questions for you (short answers are fine; defaults in brackets are what I will do if you say "use your defaults")
 - **Q1** *(answered 19 Oct)* `admin@grannis.kitchen` is the real Owner/admin and is kept; ADMIN is treated as Owner in code, no row is changed (8.1). You create the Manager and WhatsApp operator accounts in the new screen.
 - **Q2** *(answered 19 Oct: it holds real data.)* Still needed: what PostgreSQL major version does the Railway database run (so the local `pg_dump` and test database match), and was the live schema created with `prisma migrate deploy` or with `db push` (13.5 step 5)? Does the live database still contain any leftover sample rows (`source = 'SEED'`)? They would only be flagged, never deleted.
-- **Q3** Where is the report stamp ("12:30 AM") visible: file name, a cell, or only the email time? Please place `CRM_Report_Templates.xlsx` and the two SAMPLE files in a folder such as `C:\Users\Home\GK CRM\samples\` (I will ignore it in git) so I can read them. [Until then I build with synthetic fixtures.]
-- **Q4** For the 24-hour merge, measure 24 hours from the first order in a group (my default) or from the previous order?
-- **Q5** A phone typed as 10 digits starting with 3 (Excel dropped the leading 0): accept and flag (my default) or reject?
-- **Q6** Should an order punched by a CSR for a customer with an agent's pending sale confirm the sale [yes] and should a website order in the window only be flagged for the manager [yes]?
-- **Q7** Can etaps export CSV instead of xlsx? [If not, I use `exceljs`.]
-- **Q8** For agents: phone search shows only a minimal card for customers outside their own list [yes]?
-- **Q9** Once the ledger is live, switch off the Shopify order sync and the `orders/create` webhook so orders are not counted twice [yes; keep Shopify customer/product sync only if you use it].
-- **Q10** The restore test on this PC (13.4) replaces the need for a second Railway environment; would you still like one for end-to-end rehearsals? [Optional.]
-- **Q11** Keep the original uploaded report file in the database for audit and re-checking (about 1 to 3 MB each, 90 days) [yes], or only the summary?
-- **Q12** Public holidays for the calendar and the area keyword list (DHA, Clifton, and so on) will be entered by the manager later; are you happy for them to start empty? [Yes.]
-- **Q13** Is Node 24 what you want on Railway too? [I will pin an `engines` version that matches Railway's runtime.]
-- **Q14** `docs/GROUND_RULES.md` rule 10 still talks about a "go-live data reset". May I change it in a separate small commit to say that no data or users are ever deleted and that cut-over is additive? [I have not touched that file.]
-- **Q15** Where can I get the code that is currently running on Railway (the folder on the other laptop, zipped without `.env`, `node_modules`, `.next`)? And who runs the backup script and the Railway CLI, and on which devices will the two backup copies live?
+- **Q3** *(Owner will answer later)* Where is the report stamp ("12:30 AM") visible: file name, a cell, or only the email time? Please place `CRM_Report_Templates.xlsx` and the two SAMPLE files in a folder such as `C:\Users\Home\GK CRM\samples\` (I will ignore it in git) so I can read them. [Until then I build with synthetic fixtures.]
+- **Q4** *(answered)* The 24-hour merge is measured from the FIRST order in a group.
+- **Q5** *(answered)* A phone typed as 10 digits starting with 3 (Excel dropped the leading 0) is accepted and flagged `REPAIRED_LEADING_ZERO`.
+- **Q6** *(answered: yes and yes)* An order punched by a CSR for a customer with an agent's pending sale confirms the sale; a website order inside the window is only flagged for the manager.
+- **Q7** *(Owner will answer later)* Can etaps export CSV instead of xlsx? [If not, I use `exceljs`.]
+- **Q8** *(answered: yes)* Agents' phone search shows only a minimal card for customers outside their own list.
+- **Q9** *(answered)* Switch off the Shopify order sync and the `orders/create` webhook only AFTER the ledger switch is on and the Owner has confirmed that website orders appear in etaps.
+- **Q10** *(answered: no)* No second Railway environment; the restore test on this PC (13.4) is the rehearsal.
+- **Q11** *(answered)* Keep the original uploaded report files for 90 days, then clear the stored copy (3.3, T8).
+- **Q12** *(answered: yes)* Public holidays and the area keyword list start empty and are entered by the manager.
+- **Q13** *(answered)* Pin Node to the version Railway uses. Open: the Owner reads the Node major version from Railway's latest build log and tells me (T0 sets `engines`).
+- **Q14** *(answered: yes)* `docs/GROUND_RULES.md` rule 10 is updated in a separate commit (no data or users are ever deleted; cut-over is additive).
+- **Q15** *(answered)* The live code comes from the other laptop (zipped without `.env`, `node_modules`, `.next`, 13.5); backups live on this PC and on that laptop, and the Owner runs the backup script and the Railway CLI there.
+- **Q16** *(new)* Before the first real WhatsApp file (T17), either the agents' regular-customer lists are uploaded (T12 comes first) or you explicitly accept that agents' regular customers are not protected from WhatsApp until T12 exists. Which do you choose? [Default: upload the lists first, because 7A promises that protection.]
