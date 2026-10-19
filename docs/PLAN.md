@@ -2,12 +2,13 @@
 
 Based on: docs/REQUIREMENTS.md v7 (17 Oct 2026), the code on branch `feature/reorder-engine` (commit 9042fd4), and the Next.js 16.3.6 guides in `node_modules/next/dist/docs/` (proxy, authentication, mutating-data, data-security, testing, serverActions config).
 Status: PLAN ONLY. No code has been changed. Nothing here is built until you say "go" for a specific task (ground rule 3).
+**Revision 2 (19 Oct 2026, owner correction):** the CRM on Railway is LIVE and holds REAL customers, orders and call history; one agent uses it every day; `admin@grannis.kitchen` is the real Owner account and must keep working; Railway is NOT connected to GitHub, and releases are done manually with the Railway CLI from another laptop. Nothing is deployed from this branch. Therefore this plan is strictly additive: **no step deletes or overwrites live data or users**, every migration is additive, and nothing is released without the release gate in section 13.
 
 ---
 
 ## 0. Summary in plain words
 
-**What exists today.** A working call-centre CRM built before these requirements: customers, orders, agents, a daily list of 130 customers per agent, call logging, callbacks, campaigns and a Shopify connection. It has only two kinds of user (Admin, Agent). It was built on sample data.
+**What exists today.** A working call-centre CRM built before these requirements: customers, orders, agents, a daily list of 130 customers per agent, call logging, callbacks, campaigns and a Shopify connection. It has only two kinds of user (Admin, Agent). **It is live on Railway with real customers, real orders and real call history, and one agent works in it every day.** It was first built on sample data, but the live database now holds real data, so every change in this plan is additive and the live agent's workflow must keep working at every step.
 
 **The main problem.** The current system *invents* orders. When an agent records "Ordered", the CRM creates a fake "delivered" order. Your requirements say the opposite: the real orders come from etaps through the daily and weekly report, and a call only creates a *pending sale* that is later confirmed by the matching etaps order. This is the biggest change, and almost everything else (commission, reorder timing, who may be contacted) depends on it.
 
@@ -25,9 +26,17 @@ Status: PLAN ONLY. No code has been changed. Nothing here is built until you say
 
 **Security problems found in the current code** (all confirmed by reading it): no login lockout, a login timing leak, any agent can open and edit any customer, unvalidated numbers, two admins can double-assign, no password change or reset, no tests at all, no security headers, and dates use the server's clock instead of Pakistan time. All have fixes in this plan (section 15).
 
-**You do not have to read all of this.** Read this summary, section 12 (build order), section 14 (installing the database on your computer) and section 16 (my questions). The rest is the detail I will build from.
+**How the live system is protected (revision 2).**
+- Nothing in this plan deletes customers, orders, calls, notes, products or users. Sample or demo rows, if any exist in the live database, stay and are only flagged.
+- Every database migration only adds (tables, nullable or defaulted columns, indexes, enum values). I show per table how today's data maps to the new model (section 3.5) and which migrations deserve extra care (section 3.6).
+- The existing `ADMIN` role is treated as Owner by the code, with no change to the user row, so `admin@grannis.kitchen` keeps working. `AGENT` stays Agent.
+- New behaviour is switched on step by step with settings ("switches"), each one a separate decision by you, so the live agent keeps the current screens until you approve each change (section 13.6).
+- Nothing is released until a release gate is passed: a fresh backup on two devices, a successful test restore on this PC, and a comparison of the live code with the code being released (section 13.2). A backup script (`scripts/backup-db.ps1`, task T0a) is planned for this.
+- I never connect to the live database, never deploy and never ask for its address. You (or I with your explicit OK for one named command) run the backup and the release from the laptop that has the Railway CLI.
 
-**Three things I could not see and need from you:** the files `CRM_Report_Templates.xlsx` and the two SAMPLE etaps files are mentioned in the requirements but are not in the repository or on this machine as far as I can see; PostgreSQL is not installed on this computer (nor Docker); and I do not know whether the Railway database currently holds real customers.
+**You do not have to read all of this.** Read this summary, section 12 and 12A (build order and what is safe to release), section 13 (release gate and backup), section 14 (installing the database on your computer) and section 16 (my questions). The rest is the detail I will build from.
+
+**Things I could not see and need from you:** the files `CRM_Report_Templates.xlsx` and the two SAMPLE etaps files are mentioned in the requirements but are not in the repository or on this machine as far as I can see; PostgreSQL is not installed on this computer (nor Docker); and I cannot see what code is currently running on Railway (it may differ from the code in this repository, section 13.5).
 
 ---
 
@@ -37,6 +46,7 @@ Status: PLAN ONLY. No code has been changed. Nothing here is built until you say
 - "Conflict" means the code does something the requirements say it must not.
 - Sizes: S = under half a day, M = 1 to 2 days, L = 3 to 5 days, XL = more. These are rough; one task is delivered and reviewed at a time.
 - Every task follows the ground rules: branch only, Prisma migrations only, pure functions with tests, server-side permission checks, audit log, settings not hard-coded, run tests + typecheck + lint and show the result.
+- Live-system rules (revision 2): additive only; the live agent's workflow keeps working after every task; "safe to deploy" and "must wait for real etaps files" are marked per task in section 12A; no deployment without the release gate in section 13.2. This branch is never deployed by me.
 
 ---
 
@@ -70,7 +80,7 @@ Status: PLAN ONLY. No code has been changed. Nothing here is built until you say
 | | |
 |---|---|
 | Exists | Nothing for etaps reports. `prisma/import-real-data.ts` reads a different file (`cust.xlsx`, columns "Invoice No", "Created At", "Status", "Shipping Status", date `DD-MM-YYYY`) once, wipes all data, and does not even store the invoice number. `src/lib/actions/import.ts` imports customers from CSV only. |
-| Must change | Retire `import-real-data.ts` (it wipes the database; see go-live, section 13). |
+| Must change | Never run `import-real-data.ts` again (it deletes every customer, order and agent before inserting); it is replaced by the additive importers in section 13.6 and gets a guard in T0. |
 | New | Report upload pipeline (section 5): mapping layer, header and date validation, wrong-day rejection, weekly window check, idempotent upsert by invoice, upload history, warnings screen. Email intake later (build step 7). Note: Next.js Server Actions have a 1 MB request limit by default (`serverActions.bodySizeLimit` in next.config); a 30-day weekly file may be bigger, so set the limit for the upload action or use a Route Handler. |
 | Conflict | "Late report" warning and "lists based on older data" banner need a place to store the last good report date (new `ReportUpload`). |
 
@@ -192,7 +202,8 @@ Status: PLAN ONLY. No code has been changed. Nothing here is built until you say
 | | |
 |---|---|
 | Exists | `prisma/seed.ts` (admin + status rules + settings + 200 dummy customers, 4 demo agents with README passwords), `prisma/import-real-data.ts`. |
-| Conflict | `seed.ts` always runs `seedDummyData`, so running the seed on a real database inserts demo data and demo users. Must be guarded before go-live (section 13). |
+| Conflict | `seed.ts` always runs `seedDummyData` (inserts demo data and demo users) and its `upsert ... update:` calls overwrite every `StatusRule` and the three seeded `Setting` rows with the defaults, so running it on the live database would erase the Owner's edited rules and settings. It must never be run against the live database; T0 adds a guard that refuses to run it unless the database host is local. |
+| Plan | No "go-live reset". Cut-over is additive (section 13.6). |
 
 ### Section 12 Open items
 Tracked as questions and dependencies in sections 12 and 16.
@@ -224,12 +235,12 @@ I propose a small reordering (section 12 of this plan): put time, phone, roles a
 
 ## 3. Proposed data model
 
-Principles: only additive changes first ("expand"), data moved by safe SQL inside the migration, old columns removed in a later "contract" migration after the code stops using them. Every migration must apply to a database that already has data (ground rule 4). All timestamps are stored in UTC (`DateTime`); "calendar dates" (`@db.Date`) always mean the Karachi calendar date.
+Principles (revision 2, live database with real data): **additive only**. A migration may create tables, types and indexes, add nullable or defaulted columns, add enum values, relax a NOT NULL, insert new rows with `ON CONFLICT DO NOTHING`, and fill *new* columns from old ones. It may never drop, rename, retype, truncate, delete, or change an existing value. Old columns and enum values are never removed; they stay as "deprecated" in the schema and the code keeps them consistent while old and new rules overlap. There is no "contract" migration in this plan. Every migration must apply to a database that already has data (ground rule 4); the rules and the review checks are in section 3.6. All timestamps are stored in UTC (`DateTime`); "calendar dates" (`@db.Date`) always mean the Karachi calendar date.
 
 ### 3.1 Enums
 
 ```prisma
-enum Role { ADMIN OWNER MANAGER AGENT WHATSAPP_OPERATOR }   // ADMIN stays until the contract migration
+enum Role { ADMIN OWNER MANAGER AGENT WHATSAPP_OPERATOR }   // ADMIN is never removed or rewritten: the code treats it as OWNER
 enum OrderChannel { WEBSITE CALL CSR WHATSAPP UNKNOWN }
 enum OrderState { OPEN SHIPPED DELIVERED RETURNED CANCELLED UNMAPPED }  // normalised from etaps status text
 enum PendingSaleStatus { PENDING CONFIRMED EXPIRED CANCELLED }
@@ -244,7 +255,7 @@ enum PhoneStatus { VALID INVALID }
 enum ScheduleScope { AGENTS WHATSAPP USER }
 enum ClosureKind { HOLIDAY LEAVE DAY_OFF SHORT_SHIFT }
 ```
-Postgres detail: a new enum value cannot be used in the same transaction that adds it, so role values are added in one migration and ADMIN data is moved in the next (see 3.4).
+Postgres detail: a new enum value cannot be used in the same transaction that adds it; because no existing user row is rewritten (ADMIN stays ADMIN), this does not matter here. An added enum value cannot be removed later, which is acceptable.
 
 ### 3.2 Changed models
 
@@ -255,7 +266,7 @@ Postgres detail: a new enum value cannot be used in the same transaction that ad
 - `isTest Boolean @default(false)`, `controlGroup Boolean @default(false)`.
 - Pause fields: `callPausedUntil DateTime?`, `whatsappPausedUntil DateTime?`, `pauseReasonKey String?`, `noAnswerStreak Int @default(0)`, `lastConnectedAt DateTime?`, `preferredCallTime String?`.
 - Cache fields kept (`totalOrders`, `lifetimeValue`, `lastOrderDate`, `averageReorderDays`, `expectedReorderDate`, `deliverySuccessRate`) but recomputed from "countable" orders (see 5.8). New cache: `lastOrderAnyDate`, `lastOrderState`, `hasOpenOrder`.
-- Existing `phone` (`0XXX-XXXXXXX`, unique) stays as the display/local form. `blacklisted`, `callingEligible`, `assignedAgentId`, `currentStatusKey`, `nextContactDate`, `attemptCount` stay for now but are no longer the source of truth (replaced by StopListEntry, eligibility function, CustomerOwnership, CallLog). They are dropped in the contract migration.
+- Existing `phone` (`0XXX-XXXXXXX`, unique) stays as the display/local form. `blacklisted`, `callingEligible`, `assignedAgentId`, `currentStatusKey`, `nextContactDate`, `attemptCount` stay for now but are no longer the source of truth (replaced by StopListEntry, eligibility function, CustomerOwnership, CallLog). They are never dropped: they stay as deprecated columns and the code keeps writing them while the old and new rules overlap (section 13.6), so the live agent's current screens and a code rollback both keep working.
 - Indexes: `(phoneStatus)`, `(controlGroup)`.
 
 **Order** (add; all nullable or defaulted so existing rows stay valid):
@@ -267,14 +278,15 @@ Postgres detail: a new enum value cannot be used in the same transaction that ad
 - Flags: `isReplacement Boolean @default(false)`, `isTest Boolean @default(false)`, `isSynthetic Boolean @default(false)` (the fake call-created orders), `heldReason String?` (e.g. "unknown source").
 - `lastUploadId String?` (FK `ReportUpload`), `firstSeenAt`, `lastSeenAt DateTime?`.
 - `customerId` becomes nullable (invalid phone rows are kept in the ledger).
-- Keep `deliveryStatus String` (legacy and Shopify) until the contract migration; stop writing the default.
+- `supersededById String?` (self-reference): used only when a legacy order without invoice number is matched to its etaps order (section 3.5); the legacy row is kept and marked, never deleted.
+- Keep `deliveryStatus String` (legacy, Shopify and the current agent screens) permanently; its database default is left unchanged (changing a default is an alteration). New code always sets the value explicitly.
 - Indexes: `(channel, orderDate)`, `(customerId, orderDate)`, `(state)`, `(createdByUsername)`, `(lastUploadId)`.
 
 **OrderItem**: no change now. Items are best effort; the order total is authoritative (requirement 4). Add `rawLabel String?` and make `productId` nullable later if the real product text cannot be matched (decision after seeing real files).
 
 **Product** (add): `code String?`, `variant String?`, `sizeLabel String?`, `@@unique([code, variant])`. Existing `sku` like `1353-2` is split into code + variant by the migration (SQL `split_part`), where it matches the pattern.
 
-**CallLog** (add): `calledAt DateTime` (backfilled from `createdAt`), `result CallResult?`, `source CallSource @default(SYSTEM_LIST)`, `dispositionNote String?`, `reasonCode String?` (price, taste, health, other), `isImported Boolean @default(false)`, `importBatchId String?`, `etapsAgentName String?`, `voidedAt DateTime?`, `voidedById String?`, `voidReason String?`, `timeWindowKey String?`. `resultingOrderId` is deprecated (no longer written; old rows keep it; dropped in the contract migration). Indexes `(customerId, calledAt)`, `(agentId, calledAt)`.
+**CallLog** (add): `calledAt DateTime` (backfilled from `createdAt`), `result CallResult?`, `resultInferred Boolean @default(false)`, `source CallSource?` (null = legacy row, source not recorded), `dispositionNote String?`, `reasonCode String?` (price, taste, health, other), `isImported Boolean @default(false)`, `importBatchId String?`, `etapsAgentName String?`, `voidedAt DateTime?`, `voidedById String?`, `voidReason String?`, `timeWindowKey String?`. `resultingOrderId` is deprecated (written only by the old workflow until the pending-sales switch; old rows keep it forever). Indexes `(customerId, calledAt)`, `(agentId, calledAt)`.
 Note on "append-only": voiding is the only update allowed and is audited; all derived state (pauses, streaks) is recomputed from non-voided rows.
 
 **StatusRule** (extend, keeps the name and keys; the UI calls it "Disposition rules"): `retryMode` (`NEXT_WORKING_DAY_OTHER_WINDOW`, `SAME_DAY_LATER_OR_NEXT_DAY`, `FIXED_WORKING_DAYS`, `NONE`), `pauseWorkingDays Int?`, `attemptsBeforeLongPause Int?`, `longPauseWorkingDays Int?`, `noteRequired Boolean`, `reasonRequired Boolean`, `callbackRequired Boolean`, `stopReason StopReason?`, `createsPendingSale Boolean`, `earnsCommission Boolean`, `pausesWhatsapp Boolean`, `isFixedStop Boolean` (Don't Call Again, Complaint, Wrong Number: UI shows no pause box). `recontactDays` stays (read-only legacy).
@@ -371,21 +383,66 @@ model LoginAttempt { key String @id /*email+ip*/; failures Int; lockedUntil Date
 ```
 Owner-only data (`AgentCost`, margin, overtime rate) lives in its own table or setting keys flagged owner-only, and is read only through helpers that need the OWNER permission, so a manager page cannot select it by accident.
 
-### 3.4 Migration order (each is a separate `prisma migrate dev` migration)
+### 3.4 Migration order (each is a separate, ADDITIVE `prisma migrate dev --create-only` migration, reviewed by hand; see 3.6)
 
 | # | Migration | What it does | Existing data |
 |---|---|---|---|
-| M1 | `roles_expand` | Add OWNER, MANAGER, WHATSAPP_OPERATOR to `Role`. Add new enums. `AuditLog.actorId` nullable + before/after. User security columns. | No row changes. |
-| M2 | `roles_data` | `UPDATE "User" SET role='OWNER' WHERE role='ADMIN'` (Q1 confirms who). | The seeded admin becomes OWNER; agents untouched. |
-| M3 | `phone_e164` | Add `phoneE164`, `phoneStatus`, `phoneIssue`. Backfill from `phone` in SQL (`0301-1234567` to `+923011234567`). Before creating the unique index, a `DO` block finds duplicates, keeps the oldest and writes the others to a `phone_conflicts` table with `phoneE164` left null, so the migration cannot fail on bad data. | All customers get an E.164 number; conflicts listed for the manager. |
-| M4 | `order_ledger` | Order columns above; `customerId` nullable; backfill `state` from `deliveryStatus` (`DELIVERED`->DELIVERED, `RETURNED`/`COD_REFUSED`->RETURNED, `DISPATCHED`->SHIPPED, other->UNMAPPED); mark fake call orders (`source='SEED'` and a `CallLog.resultingOrderId` points at them) as `isSynthetic=true`. Add `DataSource.ETAPS`. | Old rows stay, flagged, ignored by the new aggregates. |
+| M1 | `roles_expand` | Add OWNER, MANAGER, WHATSAPP_OPERATOR to `Role`. Add new enums. `AuditLog.actorId` made nullable (relaxes a NOT NULL) + nullable before/after/ip. New nullable or defaulted User security columns. | No row changes. Flag F1. |
+| M2 | (none) | **No data migration for roles.** Existing `ADMIN` rows are left exactly as they are; `effectiveRole()` in code maps `ADMIN` to `OWNER` everywhere (permissions, proxy, dal, UI), and `AGENT` stays `AGENT`. New users are created with the new roles. An optional later `UPDATE` of ADMIN to OWNER is NOT part of this plan and would need your separate approval. | `admin@grannis.kitchen` keeps working with the same password hash, same role value, same open sessions. |
+| M3 | `phone_e164` | Add `phoneE164`, `phoneStatus`, `phoneIssue` (new columns). Fill them from `phone` in SQL (`0301-1234567` to `+923011234567`); a value that does not match the mobile pattern gets `phoneStatus = INVALID`, `phoneE164` null, and its `phone` untouched. Before creating the unique index, a `DO` block finds rows that would collide, leaves `phoneE164` null on all but the oldest and records them in a new `phone_conflicts` table. No customer is merged, changed or removed. | Valid customers get an E.164 number; invalid and conflicting ones are listed for the manager. Flag F3. |
+| M4 | `order_ledger` | New Order columns; `customerId` made nullable (relaxes a NOT NULL); new columns filled from old ones: `state` from `deliveryStatus` (`DELIVERED`->DELIVERED, `RETURNED`/`COD_REFUSED`->RETURNED, `DISPATCHED`->SHIPPED, anything else->UNMAPPED, listed for review); `channel` from `source` (`SHOPIFY`->WEBSITE, `CSV`->UNKNOWN, a `SEED` order that a `CallLog.resultingOrderId` points at->CALL); those call-created orders get `isSynthetic = true`. Add `DataSource.ETAPS`. | Old rows stay in place, unchanged, and keep counting exactly as today until the ledger switch (13.6). Flags F2, F4. |
 | M5 | `etaps_tables` | `ReportUpload`, `ReportRowIssue`, `EtapsUser`, `OrderStatusMap` (+ initial rows from the template once seen), `TestPhone` (seed `+923222222222`). | New tables only. |
-| M6 | `calls_and_dispositions` | CallLog columns (`calledAt` = `createdAt`), StatusRule columns, add WRONG_NUMBER and COMPLAINT rules with `ON CONFLICT DO NOTHING`. Customer pause fields. | Existing call logs keep working. Rule defaults are set by the seed, not by the migration, so values the Owner already edited are not overwritten. |
-| M7 | `stop_list_pending_sales` | `StopListEntry` (+ partial unique), `PendingSale`; backfill one DONT_CALL_AGAIN entry per `Customer.blacklisted = true` with note "migrated". | Blacklisted customers stay blocked. |
-| M8 | `ownership_calendar` | `CustomerOwnership`, `OwnershipUpload`, `DutySchedule` (+ default rows: agents Mon to Sat 09:00 to 18:00, operator 7 days, hours TBD), `CalendarClosure`, `DailyAssignment` columns + partial unique, `CallDraft`, `AgentCost`, `LoginAttempt`. | No `assignedAgentId` conversion (see 7A). |
-| M9 | `contract` (later, after the code stops using them) | Drop `ADMIN` role value (type recreate), `Customer.blacklisted/callingEligible/assignedAgentId/currentStatusKey` as appropriate, `CallLog.resultingOrderId`, `Order.deliveryStatus` default. | Done only after a backup and with your go. |
+| M6 | `calls_and_dispositions` | CallLog columns (`calledAt` = `createdAt`), StatusRule columns, add WRONG_NUMBER and COMPLAINT rules with `ON CONFLICT DO NOTHING`. Customer pause fields. | Existing call logs keep working. `calledAt` is copied from `createdAt`; `result` is inferred (NO_ANSWER->NO_ANSWER, BUSY->BUSY, any other disposition->CONNECTED) and marked `resultInferred = true`. The existing `StatusRule` rows are NOT changed: only new nullable columns are added and the two new rules (WRONG_NUMBER, COMPLAINT) are inserted only if absent. The new default pause values are applied only when the Owner presses "apply the agreed defaults" in Settings (T9), so rules the Owner has edited are never overwritten. Flag F5. |
+| M7 | `stop_list_pending_sales` | `StopListEntry` (+ partial unique), `PendingSale`; one DONT_CALL_AGAIN entry added per `Customer.blacklisted = true`, note "migrated". | Blacklisted customers stay blocked; nobody is unblocked. Flag F6. |
+| M8 | `ownership_calendar` | `CustomerOwnership`, `OwnershipUpload`, `DutySchedule` (+ default rows: agents Mon to Sat 09:00 to 18:00, operator 7 days, hours TBD), `CalendarClosure`, `DailyAssignment` new columns, `CallDraft`, `AgentCost`, `LoginAttempt`. The partial unique index "one PENDING assignment per customer" is created only if the live data has no violation (conditional `DO` block); otherwise it is skipped, the violations are listed, and the rule is enforced in code until they clear naturally. | Existing `assignedAgentId` values are NOT turned into ownership (they were set by the old engine, not by a manager list; see 7A). Flag F7. |
+| (no M9) | There is **no** cleanup migration. | Deprecated columns and the `ADMIN` role value stay forever. | Nothing is dropped. |
 
-How existing data is preserved: no migration deletes or rewrites business rows; derived values are backfilled in SQL; unique indexes are created only after conflicts are set aside; every step is tried on a copy of the sample database first (dev DB: restore -> `migrate deploy`) before it is ever applied anywhere else. Production (Railway) is only changed by Railway running `prisma migrate deploy` after you merge and deploy. I never connect to it.
+How existing data is preserved: no migration deletes or alters an existing value; the only data-writing statements fill NEW columns or insert NEW rows; unique indexes are created only after conflicts are set aside; every migration is rehearsed on a restored copy of the live backup on this PC (section 13.4) with before/after row counts and checksums before it is ever released. The live database is only changed when Railway runs `prisma migrate deploy` at start-up of a release that passed the release gate (13.2). I never connect to it.
+
+### 3.5 How today's live data maps to the new model
+
+| Existing table | What it holds today (live) | What happens | Mapping to the new model | Risk |
+|---|---|---|---|---|
+| `User` | The real Owner `admin@grannis.kitchen` (role ADMIN), the live agent and any other real users; password hashes | Rows untouched. New columns have defaults (`failedLogins` 0, `sessionVersion` 0, `mustChangePassword` false). Existing JWT sessions stay valid (a token without a version counts as version 0). | ADMIN = Owner (via `effectiveRole()`), AGENT = Agent. | Low |
+| `StatusRule` | The Owner's current disposition rules (possibly edited) | Untouched. New nullable columns; WRONG_NUMBER and COMPLAINT added only if absent. Old `recontactDays` keeps driving the live agent's behaviour until the "rules switch" (13.6). | Same keys, same labels. | Low |
+| `Setting` | Lead target, lead mix, segment thresholds (possibly edited) | Untouched. New settings are read from code defaults when absent (no write needed); a row is created only when someone saves it in the new Settings page. | Same keys stay valid. | Low |
+| `AuditLog` | History of admin actions | Untouched; `actorId` becomes nullable; new nullable columns. | Old rows readable in the new audit screen. | Low |
+| `Customer` | Real customers (identity = unique `phone`) | Untouched. New columns defaulted or null. `phoneE164` filled where `phone` matches the mobile pattern; others `INVALID`, listed. Cached totals (`totalOrders`, `lifetimeValue`, `lastOrderDate`, ...) keep today's meaning until the ledger switch; new cache fields are written alongside. | Same customer id; identity becomes E.164 (+ the old `phone` stays for display and copy). `assignedAgentId`, `blacklisted`, `callingEligible`, `currentStatusKey`, `nextContactDate` stay and keep driving the live lists until the switches. | Medium (phone conflicts) |
+| `Product` | Real catalogue (created from `cust.xlsx`, SKU like `1353-2`, plus any "Agent Added" products from the call form) | Untouched. `code`/`variant` filled when the SKU matches `^\d{3,4}-\d{1,2}$`, otherwise null. | Same ids; later importers add or update by code+variant, never delete. | Low |
+| `Order` | (1) Real orders imported once from `cust.xlsx` (`source CSV`, **no invoice number stored**) and any Shopify-synced orders (`source SHOPIFY`); (2) orders the live agent's "Ordered" outcome created (`source SEED`, status DELIVERED, linked from `CallLog.resultingOrderId`). | Untouched. New columns filled as in M4. Call-created orders are flagged `isSynthetic` but stay visible in history and keep counting for the live agent until the pending-sales switch; after it, they are excluded from commission, reorder timing and totals but never deleted. **Legacy adoption:** when etaps rows arrive (full history or reports), a pure function `adoptLegacyOrders` matches a legacy order without invoice to an etaps row by customer E.164 + order date (same day) + total; on a match it fills `invoiceNo` on the existing row (so the etaps row updates it instead of creating a duplicate); an unmatched legacy order is kept and listed for the manager; if both a legacy and an etaps row exist for the same sale, the legacy row gets `supersededById` and is excluded from totals. | Existing id kept. Channel/state backfilled. | **High: duplicate or double-counted orders if adoption is wrong.** Mitigation: adoption runs first in a preview screen showing counts and examples; nothing is applied silently; fully reversible because only new columns are written. |
+| `OrderItem` | Items of the above | Untouched. | Best-effort items remain; the order total is authoritative. | Low |
+| `CustomerNote` | Agent notes | Untouched. | Shown in the new popup. | Low |
+| `CallLog` | The live call history | Untouched. `calledAt` = `createdAt`; `result` inferred and flagged; `source` null for legacy rows. Old rows count towards "recently called" and the no-answer streak exactly as the new rules need. | Same ids; `outcomeKey` stays the disposition. | Medium (inferred `result` is a guess; flagged) |
+| `Callback` | Open and completed callbacks | Untouched; new nullable columns. | Same rows. | Low |
+| `DailyAssignment` | Today's and past lists | Untouched; new nullable or defaulted columns. | Same rows; the live agent's current list is unchanged by any migration. | Low (index F7) |
+| `Campaign`, `CampaignMember` | Campaigns | Untouched. | Same rows. | Low |
+| `ShopifyConnection`, `ShopifySyncLog` | Shopify OAuth token and sync history | Untouched; the token is never read, copied or logged by new code. | Same rows. | Low |
+| New tables | (none exist) | Created empty. Only `TestPhone` (+923222222222) and `DutySchedule` defaults are inserted, with `ON CONFLICT DO NOTHING`. | | Low |
+
+If the live database still contains leftover sample rows (customers with `source = 'SEED'`), they are not removed. A read-only count is taken from the restored backup copy (T6); you decide whether to mark them `isTest = true` (a reversible update of a NEW column) so they are excluded from lists and reports.
+
+### 3.6 Migration safety rules and the migrations that need extra care
+
+**Rules** (checked by an automated test that scans every `migration.sql` and fails the build on a violation; an exception needs a written note in the migration folder and your approval):
+1. Allowed: `CREATE TABLE/TYPE/INDEX`, `ALTER TABLE ... ADD COLUMN` (nullable or with a default), `ALTER TYPE ... ADD VALUE`, relaxing `DROP NOT NULL`, `INSERT ... ON CONFLICT DO NOTHING`, and `UPDATE` that writes only to NEW columns.
+2. Forbidden: `DROP`, `TRUNCATE`, `DELETE`, `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` or `SET DEFAULT` on an existing column, enum recreation, and any `UPDATE` of an existing business column.
+3. Prisma sometimes generates destructive SQL (for example for enum changes or renames), so migrations are created with `--create-only`, read, and edited by hand before they are committed.
+4. Every new column is nullable or defaulted, so the previous release still runs on the new schema (this is what makes a code rollback possible).
+5. Each migration is rehearsed on a restored copy of the live backup (13.4): row counts of every existing table before and after must be identical, and a checksum of key columns (id, phone, total, status, date) must be unchanged.
+6. Locks: adding a column with a constant default is instant on current PostgreSQL; creating an index on `Order` or `CallLog` takes a short lock. The size of those tables is checked on the restored copy; releases with migrations happen outside the agent's working hours (evening or Sunday, Karachi time).
+7. Railway runs `prisma migrate deploy` when the app starts (`npm run start`), so a failing migration would stop the app from starting. This is why the release gate exists and why the restore rehearsal is mandatory.
+
+**Migrations flagged because they could alter or lose something if written badly (none does, as designed):**
+- **F1** M1 `AuditLog.actorId` DROP NOT NULL: no data change; old code still writes an actor.
+- **F2** M4 `Order.customerId` DROP NOT NULL: no data change, but after the report upload exists (T8) an order with an invalid phone can have no customer; if the code were rolled back to a release older than T8, pages that read `order.customer` could fail. Rolling back past T8 needs those orders to be re-linked first.
+- **F3** M3 unique index on `phoneE164`: collisions are set aside (not merged). The old unique `phone` stays.
+- **F4** M4 backfills (`state`, `channel`, `isSynthetic`): they write only new columns; a wrong guess is corrected by a later update of the same new column; nothing existing changes.
+- **F5** M6 `result` inference: a guess, flagged by `resultInferred`; used only for the best-time learning and "connected" statistics.
+- **F6** M7 Stop list backfill: only adds blocks; never lifts one.
+- **F7** M8 conditional unique index: skipped if live data has duplicates.
+- **F8** Role enum `ADD VALUE`: cannot be undone; harmless.
+- **F9** Not a migration: the **ledger switch** (13.6) changes what the cached customer totals mean (they will exclude call-created, returned and cancelled orders). It is a separate step with a before/after report per customer segment and your approval.
+- **No migration in this plan changes or removes an existing value.**
 
 ---
 
@@ -530,7 +587,7 @@ Result: `CONFIRMED`, `matchedOrderId`, credit to the sale's agent. Commission is
 - Row-level scoping helpers: `scopeCustomersFor(session)` (agent -> only customers with an active ownership by them or in their list/callbacks), used by every customer query. The phone quick-search returns a minimal card for non-listed customers (name, last order date, eligibility result) and lets the agent log a call; full history stays hidden unless in the agent's scope (Q8).
 - Every Server Action starts with `await requirePermission(...)`. The Next.js guide says Server Functions are reachable by direct POST, so hiding buttons is not security. A small test fails the build if an exported action in `src/lib/actions/*` has no permission call (static check by reading the file text).
 - `src/proxy.ts` keeps only optimistic redirects (role -> home page), now with four homes: OWNER and MANAGER -> `/admin`, AGENT -> `/agent`, WHATSAPP_OPERATOR -> `/whatsapp`. Owner-only pages live under `/admin/owner/...` and call `requirePermission` in the layout and again in each page and action.
-- Existing `ADMIN` users become `OWNER` (M2). Demo agents stay `AGENT`. No new demo users are created.
+- Existing `ADMIN` users are mapped to `OWNER` **in code**, not in the database: a single function `effectiveRole(role)` returns `OWNER` for `ADMIN`, and every permission check, the proxy redirect and the UI use it. The user rows are not changed, so `admin@grannis.kitchen` keeps the same role value, the same password hash and any open session, and a code rollback still works. Existing `AGENT` users stay `AGENT`. No demo users are created, and no user is deleted. New Manager and WhatsApp operator accounts are created by the Owner in the UI.
 
 ### 8.2 Matrix (O = Owner, M = Manager, A = Agent, W = WhatsApp operator, own = only their own rows)
 | Area / action | O | M | A | W |
@@ -645,13 +702,14 @@ Order differs slightly from REQUIREMENTS section 13 (foundations first, step 4 s
 
 | # | Task | Tests | Size | Needs real files? |
 |---|---|---|---|---|
-| T0 | Dev database on this PC + `.env` + DB safety guard (refuses non-local `DATABASE_URL`) + test runner (Vitest, per the Next.js testing guide) + `npm run typecheck/test/lint` + `engines` Node version + `/samples` in `.gitignore` | smoke test | M | No |
+| T0a | **`scripts/backup-db.ps1`** (specification in 13.3) + `*.dump` in `.gitignore` + a written restore-test checklist (13.4). First task, because nothing can be released without it. | script tested on the local dev DB only | S | No |
+| T0 | Dev database on this PC + `.env` + DB safety guard (refuses non-local `DATABASE_URL`; also guards `prisma/seed.ts` and `prisma/import-real-data.ts`, which delete or overwrite data) + test runner (Vitest, per the Next.js testing guide) + `npm run typecheck/test/lint` + automated migration-safety scan (3.6) + `engines` Node version + `/samples` in `.gitignore` | smoke test | M | No |
 | T1 | `time.ts`, `calendar.ts` (+ fixing `today()` copies) | ~40 | M | No |
 | T2 | `phone.ts` + migration M3 + wire into CSV import, customer edit, Shopify | ~40 | M | No |
 | T3 | Security basics: login lockout + equal-time compare, change-password, reset-password, `sessionVersion`, input validation (zod) on all existing actions, CSV import in batches with size cap, security headers, health check | ~30 | M | No |
-| T4 | Roles + permissions + `dal` + `proxy` + DB-backed session check + row scoping + static "every action is guarded" test + migrations M1/M2 + user management UI | ~35 | L | No |
+| T4 | Roles + permissions + `dal` + `proxy` + DB-backed session check + row scoping + static "every action is guarded" test + migration M1 (no data migration for roles; `ADMIN` is treated as `OWNER` in code, 8.1) + user management UI | ~35 | L | No |
 | T5 | Settings registry + `writeAudit` + settings pages (owner-only keys, validation) | ~20 | M | No |
-| T6 | Order ledger migration (M4/M5), `classifyOrder`, `groupPurchases`, new `recomputeCustomerAggregates`, stop creating fake orders (remove order creation from `recordCallOutcome` and stop writing `SEED`) | ~35 | L | No (uses `Order` shape) |
+| T6 | Order ledger migration (M4/M5), `classifyOrder`, `groupPurchases`, new `recomputeCustomerAggregates` written beside the old one (the old definition stays active until the ledger switch). The live "Ordered" outcome keeps creating its order until the pending-sales switch (T10, 13.6); nothing is removed here | ~35 | L | No (uses `Order` shape); the switch itself waits |
 | T7 | Etaps parsing + mapping layer + validation + window checks + `planUpsert` (pure, fixtures) | ~60 | L | **Partly** (placeholders until real files) |
 | T8 | Upload screens, upload history, username mapping UI, status-word UI, invalid-phone fix screen, "late report" status, reclassification job | ~15 + Playwright | L | Yes for final defaults |
 | T9 | Disposition rules extension (M6) + Stop list (M7) + manager Stop list screen + download (audited) | ~30 | M | No |
@@ -665,27 +723,128 @@ Order differs slightly from REQUIREMENTS section 13 (foundations first, step 4 s
 | T17 | WhatsApp module (batches, daily file with configurable layout, operator dashboard, control group, credit) | ~30 | L | **Yes** (format) |
 | T18 | Email intake (Apps Script guide, secret key, test button, late alert) | ~15 | M | Yes (compare with manual for 1 to 2 weeks) |
 | T19 | Learning: best-time-to-call, expected value model, capacity forecast and cost-benefit | ~40 | XL | After 4 to 6 weeks of real data |
-| T20 | Go-live reset tooling and runbook (section 13) | ~10 | M | No |
+| T20 | Additive cut-over runbook and the switches (ledger, rules, pending sales, lists, workspace) with before/after reports and release checklist (section 13); **no deletion or reset tooling** | ~10 | M | No (switching on waits for real files) |
 
 Rough total before WhatsApp/learning: about 6 to 8 weeks of focused work for one developer; shorter if some items (HR report, capacity extras) are deferred. These are estimates, not promises.
-Interleaved hardening: Shopify order sync switched off or re-keyed (T6 decision Q9), `railway.json` health check (T3), `xlsx` replacement (T7), `seed.ts` guard (T20).
+Interleaved hardening: Shopify order sync switched off or re-keyed (T6 decision Q9), `railway.json` health check (T3), `xlsx` replacement (T7), `seed.ts` and `import-real-data.ts` host guard (T0).
 
 ---
 
-## 13. Go-live data reset
+## 12A. Which tasks are safe to deploy, and which must wait
 
-Nothing here is run until you ask for the "go-live data reset" (ground rule 10). It will be done as a script plus a written runbook, rehearsed first on a copy of the sample database on this PC.
+"Deploy" always means a release through the gate in 13.2, done by the Owner from the Railway-CLI laptop, outside the agent's working hours. "Switch" means turning new behaviour on with a setting; every switch is a separate decision by you and is reversible by turning it off.
 
-1. **Freeze** use of the CRM; announce downtime. Confirm which Railway project/database is live and that the Owner controls GitHub and Railway (requirements section 11).
-2. **Backup:** the Owner takes a Railway Postgres backup/`pg_dump` and keeps it outside the repo; we test-restore it on the dev machine. I do not connect to production; the Owner runs the Railway steps, or gives explicit permission for a specific command.
-3. **Identify sample data:** `Customer.source = 'SEED'`, orders flagged `isSynthetic` or `source = 'SEED'`, demo users by exact email list (the 4 seeded agents + any other demo), their call logs, callbacks, assignments, notes, campaigns and the audit rows of demo users. The script runs first in **dry-run** mode and prints counts per table; nothing is deleted until the Owner types the confirmation phrase with the database host fingerprint shown.
-4. **Delete in dependency order inside one transaction:** `CallDraft, PendingSale, StopListEntry, CustomerOwnership, Callback, DailyAssignment, CallLog, CampaignMember, Campaign, CustomerNote, OrderItem, Order, Customer`, demo `Product`s (the real product list is loaded afterwards), demo `User`s and their `AuditLog` rows.
-5. **Keep:** `Setting` (all), disposition rules (`StatusRule`), `OrderStatusMap`, report mapping, `TestPhone`, `DutySchedule`, `CalendarClosure`, `EtapsUser` mapping rows once real, the Owner account. Add a "GO_LIVE_RESET" audit entry.
-6. **Load real data through the importers (order matters):** product list -> full order history (weekly layout, 6 to 12 months) -> old call logs (mapped as in 5.2) -> 30-day status refresh (weekly report) -> each agent's regular-customer list (7A) -> manager maps etaps usernames -> manager confirms duty hours, days off, holidays for agents and the operator -> owner enters margin and cost settings.
-7. **Create real users** (Manager, agents, WhatsApp operator) with strong passwords and `mustChangePassword`; delete the demo accounts; rotate `AUTH_SECRET`; confirm no README demo password works.
-8. **Hand-check** a sample of customers and orders against etaps; run the eligibility explain page on a few phone numbers; compare totals for a day.
-9. Retire `prisma/import-real-data.ts` (it wipes the database) and guard `prisma/seed.ts` so `seedDummyData` and demo users are created only when `SEED_DEMO=true` and the host is local.
-10. Rehearsal first: the whole sequence runs on the dev database with fake "real" files; only then the Owner schedules the real one.
+| Task | Does it change what the live agent sees or does? | Safe to deploy (additive, live workflow unchanged) | Must wait for the real etaps files |
+|---|---|---|---|
+| T0a backup script | No (local tool) | Not deployed; used from the first release | No |
+| T0 tooling, guards, tests | No runtime change | Yes (no behaviour change; ships with the next release) | No |
+| T1 time and calendar helpers | Yes, one visible fix: the "day" now rolls at Karachi midnight, not at 05:00 | Yes, after review and announcing the fix to the agent | No |
+| T2 phone rule + M3 | Slightly stricter phone checking in customer edit and CSV import | Yes (migration additive, rehearsed on the restored copy first) | No |
+| T3 security basics | Yes: login lockout, validation messages, headers, health check | Yes, with care: CSP first in report-only mode; validation tested against what the live agent actually enters; lockout is time-based so the Owner cannot be locked out for good | No |
+| T4 roles and permissions | Possible (all logins pass through it) | **Only** with `ADMIN` = `OWNER` in code, tested on the restored copy with the real admin and an agent account; released alone | No |
+| T5 settings registry | New Settings pages; old settings keep working | Yes | No |
+| T6 order ledger schema (M4, M5) + new calculations beside the old ones | No (switch OFF; old totals and the "Ordered" outcome unchanged) | Schema and code: yes. **Ledger switch: wait** | Status-word map and classification defaults need the real files before the switch |
+| T7 etaps parsing library (pure code) | No (not wired in) | Yes (nothing calls it) | Default column names and status words are placeholders: **do not enable for production use until checked against the real files** |
+| T8 upload screens, username mapping, invalid-phone screen | New manager screens only | May be deployed hidden for the Owner | **Wait** before the first real upload |
+| T9 Stop list + disposition rule extension (M6, M7) | Yes when switched on (new outcomes Wrong Number, Complaint, new pause defaults) | Schema and screens: yes. **Rules switch: wait** for your approval and a short briefing of the agent | No |
+| T10 pending sales and matching | Yes: "Ordered" stops creating an order and creates a pending sale | **Wait**: useless and harmful without working report uploads (every sale would expire) | **Yes** |
+| T11 eligibility function + explain page | Explain page is read-only; function unused until the lists switch | Yes | No (lists use it only after T8) |
+| T12 ownership | Manager screens only; the old auto-assignment stays until the lists switch | Yes (adds data only after the manager's upload) | No |
+| T13 new daily lists | Yes: replaces how lists are built | **Wait** (the rules use etaps orders) | **Yes** |
+| T14 call workspace | Yes: new popup flow | **Wait** until T10 and T13 are switched on (it relies on pending sales); can be previewed by the Owner earlier | After T8 and T10 |
+| T15 commission, progress, capacity reports | New reports | **Wait** (numbers are only meaningful with real ledger data) | **Yes** |
+| T16 call-history importer | Adds history rows | **Wait** | **Yes** (export format) |
+| T17 WhatsApp module | New operator screens | **Wait** | **Yes** (bulk-sender format) |
+| T18 email intake | Off by default | **Wait** (1 to 2 weeks of manual comparison first) | **Yes** |
+| T19 learning | Changes list order | **Wait** (4 to 6 weeks of real data) | **Yes** |
+| T20 runbook and switches | Switching changes behaviour | Tooling: yes. **Each switch waits** for its prerequisites above | Yes for the ledger switch |
+
+At every step the old screens and rules keep working until their switch is turned on, and a code rollback (redeploy of the previous snapshot) is possible because the schema only ever grows.
+
+---
+
+## 13. Release gate, backup and additive cut-over (replaces the earlier "go-live data reset")
+
+The earlier plan deleted sample data and demo users and reloaded everything. That is withdrawn: the live database holds real data and a live agent works in it. **Nothing in this plan deletes, resets, truncates or re-seeds anything, and no step needs downtime for a data wipe.**
+
+### 13.1 Facts this section relies on (from the Owner, 19 Oct)
+- The live CRM on Railway holds real customers, orders and call history; one agent uses it every day.
+- `admin@grannis.kitchen` is the real Owner/admin account and must be kept.
+- Railway is not connected to GitHub. Releases are made manually with the Railway CLI from another laptop (so the code on Railway is whatever was last uploaded from there). Nothing is deployed from this branch by me.
+- `npm run start` runs `prisma migrate deploy`, so a release that contains a migration changes the live schema the moment the app boots.
+- Ground rules still apply: I never connect to the live database, never run a migration, seed or deploy against it, and never ask for or print its address or any secret.
+- (`docs/GROUND_RULES.md` rule 10 still mentions a "go-live data reset". It conflicts with this section; I suggest changing that rule in a separate small commit once you agree: Q14.)
+
+### 13.2 The release gate: no deployment to Railway until ALL of these are true
+**(a) A fresh backup exists on at least two devices.**
+- Made with `scripts/backup-db.ps1` (13.3) from a `pg_dump` custom-format dump, on the day of the release and after the agent has finished working (so it contains the latest data); an older dump does not count.
+- At least two physical copies on different devices (for example the release laptop and this PC, or an external drive), each with the same SHA-256 (the script writes a `.sha256` file; compare on each device).
+- Stored outside the repository, on an encrypted disk or inside an encrypted archive (it contains customers' phone numbers and addresses); never in a public or shared cloud folder.
+
+**(b) It has been restored successfully into a local test database.**
+- Restore procedure and checks in 13.4. Passing means: `pg_restore` finished without errors, row counts match the counts recorded at backup time, `prisma migrate status` against the restored copy shows the state we expect, the app starts against it, the Owner login works, an agent login works, and the call-logging screen works.
+- The new migrations in the release are then applied to that restored copy (a rehearsal), and the before/after row counts and key-column checksums must be identical (rule 5 in 3.6).
+
+**(c) The live code has been compared with the code being released.**
+- Procedure in 13.5. Passing means: the code that is actually running on Railway is known; every difference between it and this repository's starting point (`main`) is either already included in the release or consciously rejected; and the live database schema and `_prisma_migrations` history are known to match what the release's migrations expect (no schema drift).
+
+**Also required before a release (not part of the three gates above, but I will not call a release ready without them):** tests, typecheck, lint and production build pass on this branch and the results are shown to you; the release is tagged locally (for example `release-2026-11-01-1`, no push) and the tag is written in the release notes; your written "go" for that release in the same message; the release is planned outside the agent's working hours; the agent has been told about any visible change; a post-release smoke-test list is ready (Owner login, agent login, open a customer, log a call, callbacks page, health check); the rollback plan in 13.7 is ready.
+
+### 13.3 Task T0a: `scripts/backup-db.ps1` (specification; not written yet)
+Purpose: make a verified, restorable copy of any PostgreSQL database, safely, from a normal Windows machine. Intended to be run by the Owner (or whoever has the live URL) on the Railway-CLI laptop; it is also used on this PC for the local test database. I never run it against the live database and never see the URL.
+Behaviour:
+1. **Reads the connection URL only from an environment variable** whose name is a parameter (`-UrlEnvVar`, default `BACKUP_DATABASE_URL`, deliberately different from the project's `DATABASE_URL` so a dev `.env` can never be backed up by mistake or confused with live). It never reads a file and never accepts the URL as a command-line argument. If the variable is missing or empty it stops with a clear message that does not echo any value.
+2. **Never prints, logs or stores the URL, the password or the host.** The URL is split inside the script; the password goes to the child process through `PGPASSWORD` (so it does not appear on a command line or in the process list) and the other parts through `PGHOST/PGPORT/PGUSER/PGDATABASE`. The log shows only a short fingerprint (first 8 characters of a SHA-256 of the host, port and database name) and whether the host is local or remote, so a human can tell two databases apart without learning any secret.
+3. **Output location outside the repository:** `-OutDir` is required (for example `D:\GK-backups`); the script resolves it and refuses to run if it is inside the project folder or a git working tree. File name: `gk-crm_<fingerprint>_<YYYYMMDD-HHmmss-UTC>.dump`. The folder is created if absent; an existing file is never overwritten.
+4. **Dump:** `pg_dump --format=custom --no-owner --no-privileges --file <path>` for the whole database (all tables including `_prisma_migrations`). It checks first that `pg_dump`, `pg_restore` and `psql` are on the PATH and that the `pg_dump` major version is not older than the server's (read with a read-only `SHOW server_version`), and stops otherwise.
+5. **Verification with `pg_restore --list`:** runs `pg_restore --list <dump>` and requires exit code 0, a non-empty listing, and the expected tables present (`User`, `Customer`, `Order`, `OrderItem`, `CallLog`, `Callback`, `DailyAssignment`, `Setting`, `StatusRule`, `AuditLog`, `_prisma_migrations`). The listing is saved next to the dump as `<name>.list.txt`.
+6. **Manifest and checksum:** writes `<name>.sha256` (SHA-256 of the dump) and `<name>.manifest.json` containing: UTC time, dump size, `pg_dump` version, server version, host fingerprint, the number of listing entries, and, from read-only `SELECT count(*)` queries, the row counts of the key tables (used later by the restore check). No secrets or personal data in the manifest.
+7. **Failure handling:** any failed step ends with a non-zero exit code and a clear message; a partial dump is renamed to `.FAILED` (never presented as a good backup) and is not deleted.
+8. **It never modifies the database** (read-only dump and counts) and never deletes anything it did not create in this run.
+9. Final message tells the person to copy the `.dump` and `.sha256` to a second device and compare the SHA-256 there.
+How it will be tested: against the local dev database only (T0a), including the failure cases (missing variable, output folder inside the repo, wrong password, `pg_dump` missing). `*.dump` and `*.list.txt` are added to `.gitignore` as a second safety net.
+
+### 13.4 Restore test (gate b), step by step
+Run on this PC against a separate local database, never the dev database and never a remote host:
+1. Create an empty local database `gk_crm_restore_test` (same local PostgreSQL as in section 14).
+2. `pg_restore --no-owner --no-privileges --exit-on-error --dbname=gk_crm_restore_test <dump>` (exit code must be 0).
+3. Compare row counts of every table with the counts in the manifest; they must match exactly.
+4. Point a scratch `.env` (local, ignored) at the restored copy, run `prisma migrate status` (expected result in 13.5 step 5), start the app, log in as the Owner and as an agent, open a customer, log a test call, check callbacks.
+5. Rehearse the release's new migrations on this copy (`prisma migrate deploy` against the restored copy only), then repeat the row-count and checksum comparison for every pre-existing table: identical before and after.
+6. Run the release's new code against the migrated copy and repeat the smoke tests; then also start the PREVIOUS code against the migrated copy to prove a rollback works.
+7. Record the result (date, dump name, SHA-256, counts, pass/fail) in the release notes. A failed step blocks the release.
+
+### 13.5 Comparing live code with the code being released (gate c)
+Because Railway is not linked to GitHub, "main" may not be what is running.
+1. **Get the live snapshot.** On the release laptop find the exact folder used for the last `railway up`; record `git log -1` and `git status` there if it is a git repo, otherwise zip the folder **excluding** `.env*`, `node_modules`, `.next` and `src/generated`. Bring it to this PC into a new empty folder outside the repo (for example `C:\GK-live-snapshot\2026-11-01\`). It must never contain secrets. If Railway can show or download the source of the currently running deployment, that is the better source; I cannot confirm this from here.
+2. **Compare with this repository's starting point** (`main`, commit `6c55ee1`) using `git diff --no-index --stat` and a per-file SHA-256 manifest. Any difference is a change that exists live but not in GitHub (a hotfix or a config change). Each one is reviewed with you and either added to this branch as its own commit (so it is not lost) or explicitly rejected in writing. Nothing is overwritten blindly.
+3. **Compare the release with the live snapshot** the same way, so you can see exactly what will change on Railway; the diff is attached to the release notes.
+4. **Compare environment variable names** (names only, never values) needed by the release with those set on Railway, run by the Owner: `railway variables` output reduced to names.
+5. **Compare the database structure (read-only), run by the Owner against the live database with the backup tooling variable:** list the applied migrations (`SELECT migration_name, finished_at FROM "_prisma_migrations" ORDER BY 1`) and compare with the folders in `prisma/migrations`; and run `prisma migrate diff --from-url <live, from an env var> --to-schema-datamodel prisma/schema.prisma --script` (it only prints SQL, changes nothing) to see any drift. The README says day-to-day work used `db push`, so the live schema may have no or an incomplete `_prisma_migrations` history; in that case `migrate deploy` could fail on start-up or try to re-apply old migrations. If so, a one-time "baseline" (`prisma migrate resolve --applied <name>`, which only writes history rows) is prepared and rehearsed on the restored copy first, and is done by the Owner after a backup. This is the single biggest technical risk of the first release (section 16).
+6. **After the release** repeat steps 2 to 3 against what is then live and tag it; the tag name is recorded in the release notes so the next comparison starts from a known point.
+
+### 13.6 Additive cut-over (replaces "delete the demo data and reload")
+All steps add or flag; none removes. Each "switch" is a setting that defaults to OFF and is turned on by you, separately, when its prerequisites are met (12A). The live agent keeps the current screens and rules until their switch.
+- **A. Preparation (no live impact):** dev database, backup script, tests, guards (T0a, T0).
+- **B. Invisible foundations (deployed with the gate):** helpers, phone rule, security basics, roles with `ADMIN` = `OWNER`, settings registry, ledger schema with the old calculations still active (T1 to T6, schema only).
+- **C. Shadow ledger (live workflow unchanged):** the Manager uploads the real daily and weekly etaps reports into the new ledger with the ledger switch OFF. Nothing the agent sees changes. We compare ledger totals with etaps, run the legacy-adoption preview (3.5), fix invalid phones, and map etaps usernames. This is where the real files are checked (12A).
+- **D. Switches, one at a time, each with your approval, a short briefing for the agent, and a before/after report:** (1) **Ledger switch**: customer totals and "recent order" use etaps orders only; (2) **Rules switch**: Stop list, Wrong Number and Complaint outcomes, new pause rules (the Owner presses "apply the agreed defaults"; nothing is overwritten automatically); (3) **Pending-sales switch**: "Ordered" stops creating an order and creates a pending sale; (4) **Lists switch**: new eligibility-based daily lists and calendar; (5) **Workspace switch**: the new call popup; (6) later: ownership release rules, WhatsApp, learning.
+- **E. Real data loads are additive:**
+  - Full order history (6 to 12 months) goes through the same upsert by invoice: existing legacy orders are adopted (invoice number filled in) or marked superseded, never deleted, and totals are re-checked per customer.
+  - Old call logs are added as new rows flagged `isImported`, de-duplicated against existing rows by agent, time and phone.
+  - Each agent's regular-customer list adds ownership rows; nothing is removed from any agent.
+  - The product list adds new products and updates existing ones by code+variant; products not in the file are left alone.
+  - Users: the Owner creates the Manager and WhatsApp operator accounts (new rows). No account is deleted. Accounts that should no longer be used are deactivated (`agentStatus INACTIVE`, reversible), never removed. Everyone is asked to change their password (`mustChangePassword`), which does not require knowing the current one. Rotating `AUTH_SECRET` logs everyone out and is done by the Owner in Railway, outside working hours, when you decide.
+  - Duty hours, days off, holidays, the area keyword list and the Owner's cost settings are entered through the new screens.
+- **F. Hand-check** a sample of customers and orders against etaps; run the "why excluded" page on a few phone numbers; compare one day's totals.
+
+### 13.7 Keeping the live agent working at every step, and rollback
+- **Switches default OFF** (`LEDGER_MODE`, `RULES_MODE`, `PENDING_SALES_MODE`, `LISTS_MODE`, `WORKSPACE_MODE`), so a release changes nothing the agent uses until you turn something on.
+- Old screens, actions and columns stay until their replacement is switched on and has run for a while; old columns are never removed.
+- Sessions: `effectiveRole()` and a "version 0 if missing" rule mean existing logins survive a release.
+- Login lockout is time-limited only (it can never lock the Owner out for good).
+- Each release is smoke-tested on the restored copy (13.4) with an Owner and an agent account before it goes live.
+- **Rollback:** redeploy the previous snapshot with the Railway CLI. This works because the schema only grows (new columns are nullable or defaulted, old ones remain) and the previous code ignores new columns and tables. Known one-way points: after T8, orders with no customer (invalid phone) may exist (F2); after the pending-sales switch, new sales are pending sales that old code does not show; the Role enum keeps its new values. These are listed in each release's notes. Restoring the database from a backup is a last resort only (it loses everything entered since the backup) and, if ever needed, is done into a NEW database and pointed to by the Owner, not over the live one.
 
 ---
 
@@ -724,7 +883,7 @@ Nothing here is run until you ask for the "go-live data reset" (ground rule 10).
 | Two admins clicking "Run assignment" at once can double-assign | **True (plausible, same-day)** | `generateDailyAssignments` reads counts and eligible rows then `createMany` with no lock, default read-committed transaction; the "no PENDING" check is application-level only | Postgres advisory lock (`pg_advisory_xact_lock`) per business date + the partial unique index "one PENDING per customer" (T13) |
 | No admin password reset or change-password action | **True** | `agents.ts` has create/delete/toggle only; no password action anywhere | Change-password (own, requires old password), reset-by-Owner/Manager with `mustChangePassword`, increments `sessionVersion` (T3/T4) |
 | `recordCallOutcome` labels call orders `SEED`; ORDERED creates two orders | **First half true; second half not as stated** | It sets `source: "SEED"` (line ~101). In the code I read, one `order.create` runs per submission, so a single submit creates ONE fake order. Two orders do exist in practice when the real order later arrives (Shopify sync or etaps) for the same sale, and nothing prevents a double submit. | Remove order creation entirely (T6); idempotency key per submit (T14) |
-| `xlsx@0.18.5` known vulnerabilities (dev-only import script) | **Confirmed as dev-only today** | Listed in `devDependencies`; only imported by `prisma/import-real-data.ts`. `npm install` reported 12 high-severity advisories overall; I did not run `npm audit` (it contacts the network), so I cannot say which ones are `xlsx`. | Script is retired at go-live; the report reader gets a different library (T7); run `npm audit` with your OK at the start of T7 |
+| `xlsx@0.18.5` known vulnerabilities (dev-only import script) | **Confirmed as dev-only today** | Listed in `devDependencies`; only imported by `prisma/import-real-data.ts`. `npm install` reported 12 high-severity advisories overall; I did not run `npm audit` (it contacts the network), so I cannot say which ones are `xlsx`. | The script is never run again (it deletes everything, T0 guard); the report reader gets a different library (T7); run `npm audit` with your OK at the start of T7 |
 | `railway.json` has no health-check path; deprecated after 2026-12-01 | **First half true; second half not verifiable here** | `railway.json` has only `build` and `deploy.startCommand/restartPolicy*`; no `healthcheckPath`, no `/api/health` route exists. I cannot confirm the 2026-12-01 deprecation from the repository. | Add `/api/health` (checks DB with a cheap query) and `healthcheckPath` (T3); check Railway's current docs on the config format before 1 Dec 2026 |
 | `next.config.ts` sets no security headers | **True** | File body is an empty `nextConfig` | Add `headers()` with CSP (Next.js CSP guide), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`/`X-Frame-Options`, `Permissions-Policy`, HSTS; also `poweredByHeader: false`; set `serverActions.bodySizeLimit` explicitly (T3) |
 | No tests | **True** | no test files, no test script or framework in `package.json`, no CI | Vitest per Next.js testing guide; every pure function test-first; CI on GitHub Actions running `typecheck`, `lint`, `test` (T0) |
@@ -737,7 +896,7 @@ Additional issues found while reading (not on your list):
 - `Order.deliveryStatus` defaults to "DELIVERED" (fixed in T6).
 - `AuditLog` entries have no old/new values and `actorId` cannot be null for system jobs (T5).
 - Shopify phone numbers are stored unnormalised (T2).
-- `prisma/seed.ts` always seeds demo users with README passwords (T20 guard).
+- `prisma/seed.ts` seeds demo users with README passwords and overwrites rules and settings, and `prisma/import-real-data.ts` deletes everything: neither may ever run against the live database (T0 host guard). If demo accounts with README passwords exist live, they are deactivated or forced to change password, never deleted (13.6 E).
 - The Shopify webhook (`orders/create`) has HMAC verification (good) but writes orders that will duplicate etaps orders (Q9).
 
 ---
@@ -748,7 +907,11 @@ Additional issues found while reading (not on your list):
 1. **Real file formats are unseen.** Mitigation: mapping layer, synthetic fixtures, shadow period comparing manual upload with email (section 3 of requirements), reject-don't-guess behaviour.
 2. **Stale order status** between weekly reports can make the CRM contact someone whose order is already cancelled/returned or in progress. The requirements accept this; the 14/17-day rules absorb it. We will measure it in the first two weeks.
 3. **Cancellation detection lag** (owner's assumption to verify with real files).
-4. **Migrations on a live database.** Railway runs `prisma migrate deploy` on every start (`npm run start`), so a bad migration can block startup. Mitigation: expand/contract, rehearse on a copy, ask you for a staging copy of the Railway project (Q10).
+4. **Migrations on a live database with real data.** Railway runs `prisma migrate deploy` on every start (`npm run start`), so a bad migration can block start-up and a wrong one could alter data. Mitigation: additive-only rules enforced by an automated scan (3.6), hand-reviewed SQL, rehearsal on a restored copy with before/after counts and checksums, the release gate (13.2), releases outside working hours.
+4a. **Schema drift / missing migration history on the live database.** The README says `db push` was used day to day, so the live `_prisma_migrations` table may be missing or incomplete, and `migrate deploy` could fail at start-up or try to re-run old migrations. Mitigation: the read-only comparison in 13.5 step 5 before the first release and, if needed, a rehearsed one-time baseline by the Owner after a backup.
+4b. **Live code differs from this repository** (manual CLI releases): a live hotfix could be overwritten. Mitigation: gate (c), 13.5.
+4c. **Legacy orders without invoice numbers** (imported once from `cust.xlsx`) can be double-counted when etaps history arrives. Mitigation: adoption preview, `supersededById`, never delete (3.5).
+4d. **Backups contain personal data** (phone numbers, addresses): keep encrypted, on two devices, outside the repo and out of cloud folders; `*.dump` is git-ignored.
 5. **Shopify vs etaps duplicates** (Q9).
 6. **Learning/value model needs data**; until then `priorityScore` ranks lists, and the "PKR 100k expected sales" sizing is only the 130-lead guess.
 7. **Commission disputes**: commission depends on matching; the unconfirmed list and audit log are the evidence. Rates and rules still open in the requirements.
@@ -775,8 +938,8 @@ Additional issues found while reading (not on your list):
 16. The requirements mention three reference files (`CRM_Report_Templates.xlsx` and two SAMPLE files) that I cannot find.
 
 ### Questions for you (short answers are fine; defaults in brackets are what I will do if you say "use your defaults")
-- **Q1** Is the one existing admin account (`admin@grannis.kitchen` in the seed) the Owner? [Yes, becomes OWNER; you create the Manager and WhatsApp operator accounts.] Who is the real Owner login at go-live?
-- **Q2** Does the live Railway database currently hold real customers (for example loaded from `cust.xlsx`), or only sample data? [Assume it may hold real data, so every migration is written to be safe.] What PostgreSQL major version does Railway run?
+- **Q1** *(answered 19 Oct)* `admin@grannis.kitchen` is the real Owner/admin and is kept; ADMIN is treated as Owner in code, no row is changed (8.1). You create the Manager and WhatsApp operator accounts in the new screen.
+- **Q2** *(answered 19 Oct: it holds real data.)* Still needed: what PostgreSQL major version does the Railway database run (so the local `pg_dump` and test database match), and was the live schema created with `prisma migrate deploy` or with `db push` (13.5 step 5)? Does the live database still contain any leftover sample rows (`source = 'SEED'`)? They would only be flagged, never deleted.
 - **Q3** Where is the report stamp ("12:30 AM") visible: file name, a cell, or only the email time? Please place `CRM_Report_Templates.xlsx` and the two SAMPLE files in a folder such as `C:\Users\Home\GK CRM\samples\` (I will ignore it in git) so I can read them. [Until then I build with synthetic fixtures.]
 - **Q4** For the 24-hour merge, measure 24 hours from the first order in a group (my default) or from the previous order?
 - **Q5** A phone typed as 10 digits starting with 3 (Excel dropped the leading 0): accept and flag (my default) or reject?
@@ -784,7 +947,9 @@ Additional issues found while reading (not on your list):
 - **Q7** Can etaps export CSV instead of xlsx? [If not, I use `exceljs`.]
 - **Q8** For agents: phone search shows only a minimal card for customers outside their own list [yes]?
 - **Q9** Once the ledger is live, switch off the Shopify order sync and the `orders/create` webhook so orders are not counted twice [yes; keep Shopify customer/product sync only if you use it].
-- **Q10** Can you create a second Railway environment (separate database) to rehearse migrations before they touch the live one? [Strongly recommended.]
+- **Q10** The restore test on this PC (13.4) replaces the need for a second Railway environment; would you still like one for end-to-end rehearsals? [Optional.]
 - **Q11** Keep the original uploaded report file in the database for audit and re-checking (about 1 to 3 MB each, 90 days) [yes], or only the summary?
 - **Q12** Public holidays for the calendar and the area keyword list (DHA, Clifton, and so on) will be entered by the manager later; are you happy for them to start empty? [Yes.]
 - **Q13** Is Node 24 what you want on Railway too? [I will pin an `engines` version that matches Railway's runtime.]
+- **Q14** `docs/GROUND_RULES.md` rule 10 still talks about a "go-live data reset". May I change it in a separate small commit to say that no data or users are ever deleted and that cut-over is additive? [I have not touched that file.]
+- **Q15** Where can I get the code that is currently running on Railway (the folder on the other laptop, zipped without `.env`, `node_modules`, `.next`)? And who runs the backup script and the Railway CLI, and on which devices will the two backup copies live?
