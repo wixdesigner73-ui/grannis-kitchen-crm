@@ -107,6 +107,22 @@ describe("prisma/migrations folder", () => {
     expect(sha256(sql)).toBe(APPLIED_MIGRATIONS[name]);
   });
 
+  // Prisma checksums the raw bytes of each migration file, so every file under
+  // prisma/migrations must be LF-only on every machine (.gitattributes enforces
+  // this on checkout; this test catches a copy that was converted to CRLF).
+  it("has LF-only line endings in every migration file", () => {
+    const withCarriageReturns: string[] = [];
+    const visit = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) visit(full);
+        else if (readFileSync(full).includes(0x0d)) withCarriageReturns.push(path.relative(MIGRATIONS_DIR, full));
+      }
+    };
+    visit(MIGRATIONS_DIR);
+    expect(withCarriageReturns).toEqual([]);
+  });
+
   const newFolders = folders.filter((name) => !(name in APPLIED_MIGRATIONS));
   it("has no problems in new migrations (or there are none yet)", () => {
     const problems: string[] = [];

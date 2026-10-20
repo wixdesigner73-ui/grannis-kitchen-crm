@@ -1,0 +1,5 @@
+# Migration files must have the same bytes on every machine, because Prisma
+# records a checksum of each migration file's raw bytes (docs/PLAN.md, 13.5).
+# Always LF, never converted to Windows line endings on checkout.
+*.sql text eol=lf
+prisma/migrations/** text eol=lf
