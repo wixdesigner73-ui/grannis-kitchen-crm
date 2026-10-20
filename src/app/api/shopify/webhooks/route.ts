@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyWebhookHmac } from "@/lib/shopify/oauth";
 import { recomputeCustomerAggregates } from "@/lib/customer-aggregates";
 import { recomputeCustomerScore } from "@/lib/customer-scoring";
+import { isValidPhone, normalizePhone } from "@/lib/phone";
 
 // Near-real-time updates (spec: "use webhooks/events where appropriate").
 // Register this URL for the `customers/create`, `customers/update` and
@@ -20,20 +21,26 @@ export async function POST(req: NextRequest) {
   const payload = JSON.parse(rawBody);
 
   if (topic === "customers/create" || topic === "customers/update") {
-    if (payload.phone) {
+    // Identity is the E.164 number; an unreadable number is ignored, never guessed.
+    const parsedPhone = payload.phone ? normalizePhone(payload.phone) : null;
+    if (parsedPhone && isValidPhone(parsedPhone)) {
       await prisma.customer.upsert({
         where: { shopifyCustomerId: String(payload.id) },
         update: {
           name: [payload.first_name, payload.last_name].filter(Boolean).join(" ") || "Unknown",
           email: payload.email ?? null,
-          phone: payload.phone,
+          phone: parsedPhone.local,
+          phoneE164: parsedPhone.e164,
+          phoneStatus: "VALID",
         },
         create: {
           source: "SHOPIFY",
           shopifyCustomerId: String(payload.id),
           name: [payload.first_name, payload.last_name].filter(Boolean).join(" ") || "Unknown",
           email: payload.email ?? null,
-          phone: payload.phone,
+          phone: parsedPhone.local,
+          phoneE164: parsedPhone.e164,
+          phoneStatus: "VALID",
           currentStatusKey: "NO_ANSWER",
           callingEligible: true,
           nextContactDate: new Date(),

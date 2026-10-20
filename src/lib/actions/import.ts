@@ -11,6 +11,8 @@ export type ImportSummary = {
   duplicatesSkipped: number;
   invalidRecords: number;
   invalidRows: InvalidRow[];
+  // Numbers accepted after Excel dropped the leading 0 (flagged for the manager).
+  repairedPhones: number;
 };
 
 export type ImportState = { summary?: ImportSummary; error?: string } | undefined;
@@ -30,7 +32,11 @@ export async function importCustomersCsv(_state: ImportState, formData: FormData
   let updatedCustomers = 0;
 
   for (const row of valid) {
-    const existing = await prisma.customer.findUnique({ where: { phone: row.phone } });
+    // Identity is the E.164 number; the local form is checked too so customers
+    // stored before the E.164 column existed still match.
+    const existing = await prisma.customer.findFirst({
+      where: { OR: [{ phoneE164: row.phoneE164 }, { phone: row.phone }] },
+    });
 
     if (existing) {
       // Shopify remains the preferred source for commerce data (spec §11B);
@@ -51,6 +57,9 @@ export async function importCustomersCsv(_state: ImportState, formData: FormData
           source: "CSV",
           name: row.name,
           phone: row.phone,
+          phoneE164: row.phoneE164,
+          phoneStatus: "VALID",
+          phoneIssue: row.phoneRepaired ? "REPAIRED_LEADING_ZERO" : null,
           email: row.email,
           address: row.address,
           city: row.city,
@@ -70,6 +79,7 @@ export async function importCustomersCsv(_state: ImportState, formData: FormData
     duplicatesSkipped: duplicatesInFile,
     invalidRecords: invalid.length,
     invalidRows: invalid.slice(0, 20),
+    repairedPhones: valid.filter((row) => row.phoneRepaired).length,
   };
 
   await prisma.auditLog.create({

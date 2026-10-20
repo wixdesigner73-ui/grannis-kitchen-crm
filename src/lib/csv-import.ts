@@ -1,4 +1,5 @@
 import { parse } from "csv-parse/sync";
+import { PHONE_ISSUE_LABELS, isValidPhone, normalizePhone as parsePhone } from "@/lib/phone";
 
 // Only these fields are mapped from a CSV — anything else in the file is
 // read but discarded, per spec §11B ("map only relevant fields", "do not
@@ -26,19 +27,23 @@ function buildFieldMap(headers: string[]): Record<string, string> {
   return map;
 }
 
-// Canonicalizes to the same "0XXX-XXXXXXX" format used everywhere else in
-// the app (seed data, spec's own examples) so a CSV match against an
-// existing customer's phone actually hits, regardless of how the source
-// file formatted it (spaces, dashes, +92 country code, etc).
+// Returns the local "0XXX-XXXXXXX" form of a valid Pakistani MOBILE number, or
+// null. Kept with its old signature for the scripts that still import it; the
+// rule itself now lives in src/lib/phone.ts (E.164 identity, never guessed).
 export function normalizePhone(raw: string): string | null {
-  let digits = raw.replace(/\D/g, "");
-  if (digits.startsWith("92") && digits.length === 12) digits = "0" + digits.slice(2);
-
-  if (digits.length !== 11 || !digits.startsWith("0")) return null;
-  return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  const result = parsePhone(raw);
+  return isValidPhone(result) ? result.local : null;
 }
 
-export type CsvRow = { name: string; phone: string; email: string | null; address: string | null; city: string | null };
+export type CsvRow = {
+  name: string;
+  phone: string; // local form 0XXX-XXXXXXX
+  phoneE164: string; // identity, +923XXXXXXXXX
+  phoneRepaired: boolean; // accepted after a known repair (Excel dropped the leading 0)
+  email: string | null;
+  address: string | null;
+  city: string | null;
+};
 export type InvalidRow = { row: number; reason: string };
 
 export function parseCustomerCsv(text: string): { valid: CsvRow[]; invalid: InvalidRow[]; duplicatesInFile: number } {
@@ -72,20 +77,22 @@ export function parseCustomerCsv(text: string): { valid: CsvRow[]; invalid: Inva
       invalid.push({ row: rowNum, reason: "Missing phone" });
       return;
     }
-    const phone = normalizePhone(phoneRaw);
-    if (!phone) {
-      invalid.push({ row: rowNum, reason: `Invalid phone number: "${phoneRaw}"` });
+    const parsed = parsePhone(phoneRaw);
+    if (!isValidPhone(parsed)) {
+      invalid.push({ row: rowNum, reason: `Invalid phone number "${phoneRaw}": ${PHONE_ISSUE_LABELS[parsed.issue]}` });
       return;
     }
-    if (seenPhones.has(phone)) {
+    if (seenPhones.has(parsed.e164)) {
       duplicatesInFile += 1;
       return;
     }
-    seenPhones.add(phone);
+    seenPhones.add(parsed.e164);
 
     valid.push({
       name,
-      phone,
+      phone: parsed.local,
+      phoneE164: parsed.e164,
+      phoneRepaired: parsed.repaired !== null,
       email: fieldMap.email ? record[fieldMap.email]?.trim() || null : null,
       address: fieldMap.address ? record[fieldMap.address]?.trim() || null : null,
       city: fieldMap.city ? record[fieldMap.city]?.trim() || null : null,

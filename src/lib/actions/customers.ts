@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
-import { normalizePhone } from "@/lib/csv-import";
+import { PHONE_ISSUE_LABELS, resolvePhoneChange } from "@/lib/phone";
 
 export type UpdateCustomerState = { error?: string; success?: string } | undefined;
 
@@ -21,23 +21,37 @@ export async function updateCustomerDetails(_state: UpdateCustomerState, formDat
   if (!name) return { error: "Name is required." };
   if (!phoneRaw) return { error: "Phone is required." };
 
-  const phone = normalizePhone(phoneRaw);
-  if (!phone) return { error: "Enter a valid phone number, e.g. 0301-1234567." };
-
-  const existingWithPhone = await prisma.customer.findUnique({ where: { phone } });
-  if (existingWithPhone && existingWithPhone.id !== customerId) {
-    return { error: `Phone number already belongs to ${existingWithPhone.name}.` };
-  }
-
   const before = await prisma.customer.findUnique({
     where: { id: customerId },
-    select: { name: true, phone: true, email: true, address: true, city: true },
+    select: { name: true, phone: true, phoneE164: true, phoneStatus: true, email: true, address: true, city: true },
   });
   if (!before) return { error: "Customer not found." };
 
+  // An unchanged phone is left exactly as stored (even an old landline-style
+  // number), so editing only the address never fails because of the phone.
+  const change = resolvePhoneChange(before.phone, phoneRaw);
+  let phone = before.phone;
+  let phoneFields: { phoneE164?: string; phoneStatus?: "VALID"; phoneIssue?: null } = {};
+  if (change.kind === "CHANGED") {
+    if (change.result.status !== "VALID") {
+      return {
+        error: `Enter a valid mobile number, e.g. 0301-1234567 (${PHONE_ISSUE_LABELS[change.result.issue]}).`,
+      };
+    }
+    phone = change.result.local;
+    phoneFields = { phoneE164: change.result.e164, phoneStatus: "VALID", phoneIssue: null };
+
+    const existingWithPhone = await prisma.customer.findFirst({
+      where: { OR: [{ phoneE164: change.result.e164 }, { phone }], NOT: { id: customerId } },
+    });
+    if (existingWithPhone) {
+      return { error: `Phone number already belongs to ${existingWithPhone.name}.` };
+    }
+  }
+
   await prisma.customer.update({
     where: { id: customerId },
-    data: { name, phone, email, address, city },
+    data: { name, phone, ...phoneFields, email, address, city },
   });
 
   await prisma.auditLog.create({
@@ -46,7 +60,10 @@ export async function updateCustomerDetails(_state: UpdateCustomerState, formDat
       action: "UPDATE_CUSTOMER_DETAILS",
       targetType: "Customer",
       targetId: customerId,
-      metadata: { before, after: { name, phone, email, address, city } },
+      metadata: {
+        before,
+        after: { name, phone, phoneE164: phoneFields.phoneE164 ?? before.phoneE164, email, address, city },
+      },
     },
   });
 

@@ -3,6 +3,13 @@ import bcrypt from "bcryptjs";
 import type { PrismaClient } from "../src/generated/prisma/client";
 import type { ProductModel, UserModel } from "../src/generated/prisma/models";
 import { statusRules } from "./seed";
+import { normalizePhone } from "../src/lib/phone";
+
+// The seeded numbers are valid local-format mobiles; give them their E.164 identity too.
+function localToE164(local: string): string | null {
+  const result = normalizePhone(local);
+  return result.status === "VALID" ? result.e164 : null;
+}
 
 // Deterministic dummy data for local development, standing in for the
 // Shopify/CSV ingestion phases (spec §11A/§11B) until those are built.
@@ -244,6 +251,7 @@ export async function seedDummyData(prisma: PrismaClient) {
         source: "SEED",
         name,
         phone,
+        phoneE164: localToE164(phone),
         email: faker.internet.email({ firstName, lastName }).toLowerCase(),
         address: faker.location.streetAddress(),
         city,

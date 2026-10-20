@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { shopifyGraphQL } from "@/lib/shopify/client";
 import { recomputeCustomerAggregates } from "@/lib/customer-aggregates";
 import { recomputeCustomerScore } from "@/lib/customer-scoring";
+import { isValidPhone, normalizePhone } from "@/lib/phone";
 import type { ShopifyConnectionModel } from "@/generated/prisma/models";
 
 // NOTE ON SCOPE: this module talks to Shopify's real Admin GraphQL API.
@@ -138,8 +139,11 @@ type ShopifyCustomerNode = {
   defaultAddress: { address1: string | null; city: string | null } | null;
 };
 
-export async function syncCustomers(connection: Connection): Promise<{ processed: number; skippedNoPhone: number }> {
+export async function syncCustomers(
+  connection: Connection
+): Promise<{ processed: number; skippedNoPhone: number; skippedInvalidPhone: number }> {
   let skippedNoPhone = 0;
+  let skippedInvalidPhone = 0;
 
   const processed = await paginate<ShopifyCustomerNode>(
     connection,
@@ -154,6 +158,13 @@ export async function syncCustomers(connection: Connection): Promise<{ processed
           skippedNoPhone += 1;
           continue;
         }
+        // Identity is the E.164 number. A number that cannot be read with
+        // certainty is skipped and counted, never guessed or stored raw.
+        const parsedPhone = normalizePhone(node.phone);
+        if (!isValidPhone(parsedPhone)) {
+          skippedInvalidPhone += 1;
+          continue;
+        }
         const name = [node.firstName, node.lastName].filter(Boolean).join(" ") || "Unknown";
 
         await prisma.customer.upsert({
@@ -161,7 +172,9 @@ export async function syncCustomers(connection: Connection): Promise<{ processed
           update: {
             name,
             email: node.email,
-            phone: node.phone,
+            phone: parsedPhone.local,
+            phoneE164: parsedPhone.e164,
+            phoneStatus: "VALID",
             address: node.defaultAddress?.address1 ?? null,
             city: node.defaultAddress?.city ?? null,
           },
@@ -170,7 +183,9 @@ export async function syncCustomers(connection: Connection): Promise<{ processed
             shopifyCustomerId: node.id,
             name,
             email: node.email,
-            phone: node.phone,
+            phone: parsedPhone.local,
+            phoneE164: parsedPhone.e164,
+            phoneStatus: "VALID",
             address: node.defaultAddress?.address1 ?? null,
             city: node.defaultAddress?.city ?? null,
             currentStatusKey: "NO_ANSWER",
@@ -182,7 +197,7 @@ export async function syncCustomers(connection: Connection): Promise<{ processed
     }
   );
 
-  return { processed, skippedNoPhone };
+  return { processed, skippedNoPhone, skippedInvalidPhone };
 }
 
 type ShopifyOrderNode = {
@@ -276,7 +291,7 @@ export async function runFullSync(connection: ShopifyConnectionModel, triggeredB
 
   try {
     const productsCount = await syncProducts(connection);
-    const { processed: customersCount, skippedNoPhone } = await syncCustomers(connection);
+    const { processed: customersCount, skippedNoPhone, skippedInvalidPhone } = await syncCustomers(connection);
     const { processed: ordersCount, skippedNoCustomer } = await syncOrders(connection);
 
     await prisma.shopifySyncLog.update({
@@ -286,8 +301,8 @@ export async function runFullSync(connection: ShopifyConnectionModel, triggeredB
         finishedAt: new Date(),
         recordsProcessed: productsCount + customersCount + ordersCount,
         errorMessage:
-          skippedNoPhone || skippedNoCustomer
-            ? `Skipped ${skippedNoPhone} customers without a phone number and ${skippedNoCustomer} orders without a matched customer.`
+          skippedNoPhone || skippedInvalidPhone || skippedNoCustomer
+            ? `Skipped ${skippedNoPhone} customers without a phone number, ${skippedInvalidPhone} with an invalid phone number and ${skippedNoCustomer} orders without a matched customer.`
             : null,
       },
     });

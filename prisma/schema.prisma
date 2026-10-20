@@ -108,10 +108,18 @@ model Customer {
   shopifyCustomerId String?    @unique
 
   name    String
+  // Display/copy form, 0XXX-XXXXXXX. The customer's identity is phoneE164.
   phone   String  @unique
   email   String?
   address String?
   city    String?
+
+  // Canonical identity, +923XXXXXXXXX (src/lib/phone.ts). Null when the stored
+  // number is not a valid mobile (phoneStatus INVALID, reason in phoneIssue) or
+  // lost a collision (see PhoneConflict).
+  phoneE164   String?     @unique
+  phoneStatus PhoneStatus @default(VALID)
+  phoneIssue  String?
 
   customerSince       DateTime  @default(now())
   totalOrders         Int       @default(0)
@@ -154,6 +162,27 @@ model Customer {
   @@index([currentStatusKey])
   @@index([nextContactDate])
   @@index([blacklisted])
+  @@index([phoneStatus])
+}
+
+enum PhoneStatus {
+  VALID
+  INVALID
+}
+
+// Customers whose phone number, once normalised, collided with an older customer's.
+// The older customer keeps phoneE164; the newer one is recorded here for the
+// manager to review (merge or correct). Nothing is merged or deleted automatically.
+model PhoneConflict {
+  id             String    @id @default(cuid())
+  customerId     String    @unique
+  keptCustomerId String
+  phoneE164      String
+  detectedAt     DateTime  @default(now())
+  resolvedAt     DateTime?
+  resolvedNote   String?
+
+  @@index([keptCustomerId])
 }
 
 model Product {
