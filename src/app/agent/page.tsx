@@ -3,11 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { LeadCard } from "@/components/lead-card";
 import { computeRecommendation, type PurchaseHistory } from "@/lib/recommendations";
 import { ThemedSelect } from "@/components/themed-select";
-
-function today(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-}
+import { todayDbDate } from "@/lib/time";
 
 const customerSelect = {
   id: true,
@@ -43,7 +39,7 @@ export default async function AgentQueuePage({
   const { status } = await searchParams;
   const session = await auth();
   const agentId = session!.user.id;
-  const assignDate = today();
+  const assignDate = todayDbDate(); // the Karachi calendar day, not the server's
 
   const statusFilter = status ? { customer: { currentStatusKey: status } } : {};
 

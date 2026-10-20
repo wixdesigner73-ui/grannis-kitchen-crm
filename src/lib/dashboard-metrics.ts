@@ -1,24 +1,23 @@
 import { prisma } from "@/lib/prisma";
+import { dbDateToDateKey, karachiDayRange, todayDbDate } from "@/lib/time";
 
-function today(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-}
-
-export async function getDailyKpis(date: Date = today()) {
-  const tomorrow = new Date(date.getTime() + 86_400_000);
+// `date` is a @db.Date value (UTC midnight of a Karachi calendar day), used as is
+// for the assignDate column. Columns that hold real moments (createdAt, dueDate)
+// are compared with the exact Karachi day range instead.
+export async function getDailyKpis(date: Date = todayDbDate()) {
+  const { start: dayStart, end: dayEnd } = karachiDayRange(dbDateToDateKey(date));
 
   const [assigned, attempted, connected, noAnswer, callLogsWithOrders, callbacksDue, callbacksOverdue] = await Promise.all([
     prisma.dailyAssignment.count({ where: { assignDate: date } }),
-    prisma.callLog.count({ where: { createdAt: { gte: date, lt: tomorrow } } }),
-    prisma.callLog.count({ where: { createdAt: { gte: date, lt: tomorrow }, outcomeKey: { not: "NO_ANSWER" } } }),
-    prisma.callLog.count({ where: { createdAt: { gte: date, lt: tomorrow }, outcomeKey: "NO_ANSWER" } }),
+    prisma.callLog.count({ where: { createdAt: { gte: dayStart, lt: dayEnd } } }),
+    prisma.callLog.count({ where: { createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { not: "NO_ANSWER" } } }),
+    prisma.callLog.count({ where: { createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: "NO_ANSWER" } }),
     prisma.callLog.findMany({
-      where: { createdAt: { gte: date, lt: tomorrow }, resultingOrderId: { not: null } },
+      where: { createdAt: { gte: dayStart, lt: dayEnd }, resultingOrderId: { not: null } },
       select: { resultingOrder: { select: { totalAmount: true } } },
     }),
-    prisma.callback.count({ where: { completed: false, dueDate: { gte: date, lt: tomorrow } } }),
-    prisma.callback.count({ where: { completed: false, dueDate: { lt: date } } }),
+    prisma.callback.count({ where: { completed: false, dueDate: { gte: dayStart, lt: dayEnd } } }),
+    prisma.callback.count({ where: { completed: false, dueDate: { lt: dayStart } } }),
   ]);
 
   const orders = callLogsWithOrders.length;
@@ -47,8 +46,8 @@ export async function getCustomerHealth() {
   };
 }
 
-export async function getAgentPerformance(date: Date = today()) {
-  const tomorrow = new Date(date.getTime() + 86_400_000);
+export async function getAgentPerformance(date: Date = todayDbDate()) {
+  const { start: dayStart, end: dayEnd } = karachiDayRange(dbDateToDateKey(date));
 
   const agents = await prisma.user.findMany({
     where: { role: "AGENT" },
@@ -62,12 +61,12 @@ export async function getAgentPerformance(date: Date = today()) {
   for (const agent of agents) {
     const [assignedToday, attempted, connected, callLogsWithOrders] = await Promise.all([
       prisma.dailyAssignment.count({ where: { agentId: agent.id, assignDate: date } }),
-      prisma.callLog.count({ where: { agentId: agent.id, createdAt: { gte: date, lt: tomorrow } } }),
+      prisma.callLog.count({ where: { agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd } } }),
       prisma.callLog.count({
-        where: { agentId: agent.id, createdAt: { gte: date, lt: tomorrow }, outcomeKey: { not: "NO_ANSWER" } },
+        where: { agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { not: "NO_ANSWER" } },
       }),
       prisma.callLog.findMany({
-        where: { agentId: agent.id, createdAt: { gte: date, lt: tomorrow }, resultingOrderId: { not: null } },
+        where: { agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, resultingOrderId: { not: null } },
         select: { resultingOrder: { select: { totalAmount: true } } },
       }),
     ]);

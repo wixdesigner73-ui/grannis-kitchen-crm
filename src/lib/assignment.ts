@@ -1,4 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
+import { addCalendarDays, dateKeyToDbDate, karachiDateKey, startOfKarachiDay } from "@/lib/time";
 
 export const DEFAULT_DAILY_LEAD_TARGET = 130;
 
@@ -58,11 +59,19 @@ export function categorizeCustomer(customer: Pick<EligibleCustomer, "segment" | 
   return "OTHER_ELIGIBLE";
 }
 
-// Anchors to midnight UTC on the given date's *local calendar day*, so the
-// stored @db.Date value matches what a human would call "today" regardless
-// of the server's local timezone offset from UTC.
-function startOfDay(date: Date): Date {
-  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+// The day an assignment run belongs to, in Karachi business time (never the
+// server's own time zone, see src/lib/time.ts):
+//   assignDate        - the Karachi calendar day as a @db.Date value (UTC midnight)
+//   eligibilityCutoff - the end of that Karachi day, as an exact moment
+//   recentOrderCutoff - the start of the Karachi day RECENT_ORDER_GRACE_DAYS earlier
+// Shared by the assignment engine and the admin assignments page.
+export function assignmentDayWindow(now: Date = new Date()) {
+  const dayKey = karachiDateKey(now);
+  return {
+    assignDate: dateKeyToDbDate(dayKey),
+    eligibilityCutoff: startOfKarachiDay(addCalendarDays(dayKey, 1)),
+    recentOrderCutoff: startOfKarachiDay(addCalendarDays(dayKey, -RECENT_ORDER_GRACE_DAYS)),
+  };
 }
 
 export type AssignmentPlanEntry = { customerId: string; agentId: string; leadCategory: string };
@@ -155,15 +164,13 @@ export async function generateDailyAssignments(
   prisma: Prisma.TransactionClient,
   date: Date = new Date()
 ): Promise<GenerateAssignmentsResult> {
-  const assignDate = startOfDay(date);
-  // Eligibility cutoff is the *end* of today, not the start — nextContactDate
-  // is a full timestamp (e.g. "now" for a customer just imported/CSV'd in
-  // today, or a specific time from the Follow Up picker), not a bare date.
-  // Comparing against midnight-today would make anything due later today
-  // invisible until tomorrow, which silently broke same-day eligibility for
-  // bulk imports.
-  const eligibilityCutoff = new Date(assignDate.getTime() + 86_400_000);
-  const recentOrderCutoff = new Date(assignDate.getTime() - RECENT_ORDER_GRACE_DAYS * 86_400_000);
+  // Eligibility cutoff is the *end* of today (Karachi), not the start —
+  // nextContactDate is a full timestamp (e.g. "now" for a customer just
+  // imported/CSV'd in today, or a specific time from the Follow Up picker),
+  // not a bare date. Comparing against midnight-today would make anything due
+  // later today invisible until tomorrow, which silently broke same-day
+  // eligibility for bulk imports.
+  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow(date);
 
   const [targetSetting, mixSetting, agents] = await Promise.all([
     prisma.setting.findUnique({ where: { key: "DAILY_LEAD_TARGET_PER_AGENT" } }),

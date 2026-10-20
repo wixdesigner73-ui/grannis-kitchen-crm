@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { addCalendarDays, startOfKarachiDay, todayDateKey } from "@/lib/time";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
@@ -41,10 +42,10 @@ export default async function ReportsPage() {
       LIMIT 10
     `,
     prisma.$queryRaw<DayRow[]>`
-      SELECT to_char(date_trunc('day', o."orderDate"), 'YYYY-MM-DD') AS day,
+      SELECT to_char(date_trunc('day', (o."orderDate" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD') AS day,
              COALESCE(SUM(o."totalAmount"), 0)::float AS revenue
       FROM "Order" o
-      WHERE o."orderDate" >= ${new Date(Date.now() - 14 * 86_400_000)}
+      WHERE o."orderDate" >= ${startOfKarachiDay(addCalendarDays(todayDateKey(), -13))}
       GROUP BY day
       ORDER BY day
     `,
@@ -53,10 +54,9 @@ export default async function ReportsPage() {
   // Fill in any missing days in the last-14 window with zero so the chart
   // doesn't skip days that had no orders.
   const days: string[] = [];
-  const today = new Date();
+  const todayKey = todayDateKey(); // Karachi calendar day
   for (let i = 13; i >= 0; i--) {
-    const d = new Date(today.getTime() - i * 86_400_000);
-    days.push(d.toISOString().slice(0, 10));
+    days.push(addCalendarDays(todayKey, -i));
   }
   const byDate = new Map<string, number>(days.map((d) => [d, 0]));
   for (const row of last14Days) {

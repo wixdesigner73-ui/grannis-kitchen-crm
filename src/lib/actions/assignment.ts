@@ -4,11 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { generateDailyAssignments, categorizeCustomer, type GenerateAssignmentsResult } from "@/lib/assignment";
-
-function today(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-}
+import { todayDbDate } from "@/lib/time";
 
 export async function runDailyAssignment(): Promise<GenerateAssignmentsResult> {
   const session = await requireRole("ADMIN");
@@ -60,7 +56,7 @@ export async function assignCustomerToAgent(_state: AssignState, formData: FormD
       data: {
         customerId,
         agentId,
-        assignDate: today(),
+        assignDate: todayDbDate(),
         leadCategory: categorizeCustomer(customer),
         status: "PENDING",
       },
@@ -129,7 +125,7 @@ export async function bulkAssignCustomers(_state: BulkAssignState, formData: For
         data: {
           customerId: customer.id,
           agentId,
-          assignDate: today(),
+          assignDate: todayDbDate(),
           leadCategory: categorizeCustomer(customer),
           status: "PENDING",
         },

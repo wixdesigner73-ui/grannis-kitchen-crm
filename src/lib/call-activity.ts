@@ -1,37 +1,10 @@
 import { prisma } from "@/lib/prisma";
+import { resolveDateRange, type DateRangeKey } from "@/lib/date-range";
 
-export type DateRangeKey = "today" | "yesterday" | "7d" | "custom";
-
-function startOfDayUTC(d: Date): Date {
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-}
-
-// Shared by the call-activity browser and every dashboard card that links
-// into it, so "today" always means the same thing everywhere.
-export function resolveDateRange(
-  range: DateRangeKey,
-  from?: string,
-  to?: string
-): { start: Date; end: Date } {
-  const todayStart = startOfDayUTC(new Date());
-  const tomorrowStart = new Date(todayStart.getTime() + 86_400_000);
-
-  if (range === "yesterday") {
-    return { start: new Date(todayStart.getTime() - 86_400_000), end: todayStart };
-  }
-  if (range === "7d") {
-    return { start: new Date(todayStart.getTime() - 6 * 86_400_000), end: tomorrowStart };
-  }
-  if (range === "custom") {
-    const parsedFrom = from ? startOfDayUTC(new Date(from)) : todayStart;
-    const parsedTo = to ? new Date(startOfDayUTC(new Date(to)).getTime() + 86_400_000) : tomorrowStart;
-    if (Number.isNaN(parsedFrom.getTime()) || Number.isNaN(parsedTo.getTime()) || parsedTo <= parsedFrom) {
-      return { start: todayStart, end: tomorrowStart };
-    }
-    return { start: parsedFrom, end: parsedTo };
-  }
-  return { start: todayStart, end: tomorrowStart };
-}
+// The date-range logic lives in src/lib/date-range.ts (pure, tested, Karachi
+// business time); re-exported here so existing imports keep working.
+export { resolveDateRange };
+export type { DateRangeKey };
 
 export const CALL_ACTIVITY_PAGE_SIZE = 50;
 

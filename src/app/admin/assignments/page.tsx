@@ -1,19 +1,13 @@
 import { prisma } from "@/lib/prisma";
-import { LEAD_CATEGORY_LABELS, RECENT_ORDER_GRACE_DAYS } from "@/lib/assignment";
+import { LEAD_CATEGORY_LABELS, assignmentDayWindow } from "@/lib/assignment";
 import { RunAssignmentButton, ReassignForm, UnassignButton, BulkAssignForm } from "@/components/assignment-controls";
 
-function today(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-}
-
 export default async function AssignmentsPage() {
-  const assignDate = today();
   // Same reasoning as the assignment engine: nextContactDate is a full
   // timestamp, so "due by today" must mean "before tomorrow", not "at or
   // before midnight today" — otherwise same-day imports never show up.
-  const eligibilityCutoff = new Date(assignDate.getTime() + 86_400_000);
-  const recentOrderCutoff = new Date(assignDate.getTime() - RECENT_ORDER_GRACE_DAYS * 86_400_000);
+  // All of it in Karachi business time (src/lib/time.ts).
+  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow();
 
   const [agents, assignments, unassignedEligible] = await Promise.all([
     prisma.user.findMany({ where: { role: "AGENT", agentStatus: "ACTIVE" }, orderBy: { name: "asc" } }),

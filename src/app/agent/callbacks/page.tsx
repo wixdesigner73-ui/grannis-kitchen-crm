@@ -1,11 +1,7 @@
 import Link from "next/link";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-
-function today(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-}
+import { karachiDayRangeOf } from "@/lib/time";
 
 function formatDate(value: Date) {
   return value.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
@@ -28,8 +24,9 @@ function formatDueDate(value: Date) {
 export default async function CallbacksPage() {
   const session = await auth();
   const agentId = session!.user.id;
-  const todayDate = today();
-  const tomorrow = new Date(todayDate.getTime() + 86_400_000);
+  // Callbacks have a real time of day, so "today" is the Karachi day as an exact
+  // [start, end) range of moments, not a UTC-midnight date.
+  const { start: todayDate, end: tomorrow } = karachiDayRangeOf(new Date());
 
   const [overdue, dueToday, upcoming, completed] = await Promise.all([
     prisma.callback.findMany({
