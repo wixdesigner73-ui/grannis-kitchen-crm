@@ -3,7 +3,8 @@
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireRole, requireSession } from "@/lib/dal";
+import { requirePermission, requireSession } from "@/lib/dal";
+import { canManageUser } from "@/lib/permissions";
 import { signOut } from "@/auth";
 import { checkNewPassword, describePasswordProblems, hashPassword, verifyPasswordEqualTime } from "@/lib/password";
 import { checkLoginAllowed, recordLoginFailure } from "@/lib/login-attempts";
@@ -67,10 +68,11 @@ export async function changeOwnPassword(_state: PasswordState, formData: FormDat
   await signOut({ redirectTo: "/login?changed=1" });
 }
 
-// The Owner (ADMIN) sets a temporary password for another user. That user must
+// The Owner sets a temporary password for another user (never for an Owner account);
+// a Manager only for Agents and WhatsApp operators (canManageUser). That user must
 // change it at the next sign-in, and all their open sessions end.
 export async function resetUserPassword(_state: PasswordState, formData: FormData): Promise<PasswordState> {
-  const session = await requireRole("ADMIN");
+  const session = await requirePermission("users.resetPassword");
 
   const userId = idField(formData.get("userId"), "User");
   const temp = textField(formData.get("temporaryPassword"), "Temporary password", { max: 200, required: true });
@@ -80,8 +82,9 @@ export async function resetUserPassword(_state: PasswordState, formData: FormDat
 
   if (userId.value === session.user.id) return { error: "Use “Change password” for your own account." };
 
-  const user = await prisma.user.findUnique({ where: { id: userId.value }, select: { id: true, name: true, email: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId.value }, select: { id: true, name: true, email: true, role: true } });
   if (!user) return { error: "User not found." };
+  if (!canManageUser(session.user.effectiveRole, user.role)) return { error: "You are not allowed to reset this account's password." };
 
   const problems = checkNewPassword(temporaryPassword, { email: user.email });
   if (problems.length > 0) return { error: describePasswordProblems(problems) };
@@ -103,5 +106,6 @@ export async function resetUserPassword(_state: PasswordState, formData: FormDat
   });
 
   revalidatePath("/admin/agents");
+  revalidatePath("/admin/users");
   return { success: `Temporary password set for ${user.name}. They must change it at their next sign-in.` };
 }

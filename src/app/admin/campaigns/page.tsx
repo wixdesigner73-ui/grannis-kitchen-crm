@@ -2,12 +2,14 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getCampaignPerformance } from "@/lib/campaign-metrics";
 import { CreateCampaignForm } from "@/components/campaign-forms";
+import { requirePermission } from "@/lib/dal";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
 }
 
 export default async function CampaignsPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const campaigns = await prisma.campaign.findMany({ orderBy: { createdAt: "desc" } });
   // Sequential — each getCampaignPerformance call fans out several queries,
   // and the local dev database enforces connection_limit=10.

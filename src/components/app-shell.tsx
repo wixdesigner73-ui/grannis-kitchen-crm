@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { logout } from "@/lib/actions/auth";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { ROLE_LABELS, effectiveRole, type EffectiveRole } from "@/lib/permissions";
 import type { Role } from "@/generated/prisma/enums";
 
-const ADMIN_LINKS = [
+const OWNER_LINKS = [
   { href: "/admin", label: "Dashboard" },
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/assignments", label: "Assignments" },
   { href: "/admin/agents", label: "Team Analytics" },
+  { href: "/admin/users", label: "Users" },
   { href: "/admin/products", label: "Products" },
   { href: "/admin/campaigns", label: "Campaigns" },
   { href: "/admin/reports", label: "Reports" },
@@ -15,11 +17,27 @@ const ADMIN_LINKS = [
   { href: "/admin/settings", label: "Settings" },
 ];
 
+// What a Manager can open today. It grows as the Manager's screens are built
+// (uploads, Stop list, calendar ...); the existing screens above stay Owner-only until T4b.
+const MANAGER_LINKS = [
+  { href: "/admin", label: "Home" },
+  { href: "/admin/users", label: "Users" },
+];
+
 const AGENT_LINKS = [
   { href: "/agent", label: "My Queue" },
   { href: "/agent/callbacks", label: "Callbacks" },
   { href: "/agent/analytics", label: "My Analytics" },
 ];
+
+const WHATSAPP_LINKS = [{ href: "/whatsapp", label: "WhatsApp" }];
+
+const LINKS: Record<EffectiveRole, { href: string; label: string }[]> = {
+  OWNER: OWNER_LINKS,
+  MANAGER: MANAGER_LINKS,
+  AGENT: AGENT_LINKS,
+  WHATSAPP_OPERATOR: WHATSAPP_LINKS,
+};
 
 export function AppShell({
   role,
@@ -30,7 +48,8 @@ export function AppShell({
   name: string;
   children: React.ReactNode;
 }) {
-  const links = role === "ADMIN" ? ADMIN_LINKS : AGENT_LINKS;
+  const effective = effectiveRole(role);
+  const links = LINKS[effective];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
@@ -53,7 +72,7 @@ export function AppShell({
           <div className="flex items-center gap-4">
             <ThemeToggle />
             <span className="text-sm text-slate-600 dark:text-slate-300">
-              {name} · {role === "ADMIN" ? "Admin" : "Agent"}
+              {name} · {ROLE_LABELS[effective]}
             </span>
             <Link href="/account/password" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
               Change password

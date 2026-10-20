@@ -1,0 +1,162 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+// A static safety net (docs/GROUND_RULES.md rule 6): every permission check is enforced
+// on the server. These tests read the source files and FAIL THE BUILD if a server
+// action, an admin page or a route handler is added without a check, so a new screen
+// can never be quietly open to everyone.
+
+const SRC = path.join(process.cwd(), "src");
+const GUARD_CALL = /\b(requireRole|requireSession|requirePermission|hasPermission)\(/;
+
+function walk(dir: string, predicate: (file: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    if (statSync(full).isDirectory()) out.push(...walk(full, predicate));
+    else if (predicate(full)) out.push(full);
+  }
+  return out;
+}
+
+const rel = (file: string) => path.relative(SRC, file).split(path.sep).join("/");
+const read = (file: string) => readFileSync(file, "utf8");
+
+// The names of exported async functions in `text` whose body has no guard call.
+function unguardedActions(text: string, skip: (name: string) => boolean = () => false): string[] {
+  const matches = [...text.matchAll(/export async function (\w+)\(/g)];
+  const missing: string[] = [];
+  matches.forEach((match, index) => {
+    const name = match[1];
+    if (skip(name)) return;
+    const start = match.index!;
+    const end = index + 1 < matches.length ? matches[index + 1].index! : text.length;
+    if (!GUARD_CALL.test(text.slice(start, end))) missing.push(name);
+  });
+  return missing;
+}
+
+describe("the scanner itself (so these guards cannot silently stop working)", () => {
+  it("accepts guarded actions", () => {
+    const text = `export async function a() { await requireRole("ADMIN"); }\nexport async function b() { const s = await requirePermission("users.view"); }`;
+    expect(unguardedActions(text)).toEqual([]);
+  });
+
+  it("catches an action with no guard, wherever it sits in the file", () => {
+    const text = [
+      `export async function first() { await requireRole("ADMIN"); }`,
+      `export async function forgotten() { await prisma.user.deleteMany(); }`,
+      `export async function last() { await requireSession(); }`,
+    ].join("\n");
+    expect(unguardedActions(text)).toEqual(["forgotten"]);
+  });
+
+  it("does not let a guard in the NEXT function count for this one", () => {
+    const text = `export async function open() { return 1; }\nexport async function closed() { await requireRole("ADMIN"); }`;
+    expect(unguardedActions(text)).toEqual(["open"]);
+  });
+
+  it("does not count a mention that is not a call", () => {
+    expect(unguardedActions(`export async function sneaky() { /* requireRole */ return 1; }`)).toEqual(["sneaky"]);
+  });
+
+  it("catches an unguarded last function in the file", () => {
+    expect(unguardedActions(`export async function g() { await requireSession(); }\nexport async function tail() { return 2; }`)).toEqual(["tail"]);
+  });
+});
+
+describe("every server action checks who is calling", () => {
+  // The only actions that may run without a signed-in user: the login form and sign-out.
+  const PUBLIC_ACTIONS = new Set(["actions/auth.ts:login", "actions/auth.ts:logout"]);
+
+  const actionFiles = walk(path.join(SRC, "lib", "actions"), (f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
+
+  it("finds the action files", () => {
+    expect(actionFiles.length).toBeGreaterThan(8);
+  });
+
+  for (const file of actionFiles) {
+    it(`${rel(file)}: every exported action calls a guard`, () => {
+      const missing = unguardedActions(read(file), (name) => PUBLIC_ACTIONS.has(`${rel(file).replace("lib/", "")}:${name}`));
+      expect(missing).toEqual([]);
+    });
+  }
+
+  it("a 'use server' file exports only async functions (Next.js refuses anything else)", () => {
+    for (const file of actionFiles) {
+      const text = read(file);
+      if (!text.trimStart().startsWith('"use server"')) continue;
+      expect(text.match(/^export (const|let|var|class|function) /gm) ?? [], rel(file)).toEqual([]);
+    }
+  });
+});
+
+describe("every admin page and area layout checks the permission", () => {
+  const adminPages = walk(path.join(SRC, "app", "admin"), (f) => f.endsWith("page.tsx"));
+
+  it("finds the admin pages", () => {
+    expect(adminPages.length).toBeGreaterThanOrEqual(14);
+  });
+
+  for (const file of adminPages) {
+    it(`${rel(file)} calls requirePermission or requireRole`, () => {
+      expect(read(file)).toMatch(/\b(requirePermission|requireRole)\(/);
+    });
+  }
+
+  it("the screens that existed before the four roles are OWNER-only (legacyAdmin.area, or shopify.manage)", () => {
+    const ownerOnlyPages = adminPages.filter((f) => !["app/admin/page.tsx", "app/admin/users/page.tsx"].includes(rel(f)));
+    expect(ownerOnlyPages.length).toBeGreaterThanOrEqual(12);
+    for (const file of ownerOnlyPages) {
+      expect(read(file), rel(file)).toMatch(/requirePermission\("(legacyAdmin\.area|shopify\.manage)"\)/);
+    }
+  });
+
+  it("the layouts of the protected areas call a guard", () => {
+    for (const layout of ["app/admin/layout.tsx", "app/agent/layout.tsx", "app/whatsapp/layout.tsx"]) {
+      expect(read(path.join(SRC, layout)), layout).toMatch(/\b(requirePermission|requireRole)\(/);
+    }
+  });
+
+  it("the whatsapp and account pages call a guard", () => {
+    for (const page of ["app/whatsapp/page.tsx", "app/account/password/page.tsx"]) {
+      expect(read(path.join(SRC, page)), page).toMatch(GUARD_CALL);
+    }
+  });
+});
+
+describe("route handlers under /api", () => {
+  // Handlers that are public on purpose, each with the reason.
+  const PUBLIC_ROUTES: Record<string, string> = {
+    "app/api/auth/[...nextauth]/route.ts": "the Auth.js sign-in endpoints",
+    "app/api/health/route.ts": "hosting health check; reveals nothing",
+    "app/api/csp-report/route.ts": "browser violation reports; logs one safe line",
+    "app/api/session/invalid/route.ts": "clears a revoked session cookie",
+    "app/api/shopify/webhooks/route.ts": "Shopify calls it; protected by the HMAC signature check",
+  };
+
+  const routes = walk(path.join(SRC, "app", "api"), (f) => f.endsWith("route.ts"));
+
+  it("finds the route handlers", () => {
+    expect(routes.length).toBeGreaterThanOrEqual(7);
+  });
+
+  for (const file of routes) {
+    const key = rel(file);
+    it(`${key} is guarded or listed as public on purpose`, () => {
+      if (key in PUBLIC_ROUTES) return;
+      expect(read(file)).toMatch(/\b(hasPermission|requirePermission|getSession)\(/);
+    });
+  }
+
+  it("the Shopify connect and callback routes require the Owner-only permission", () => {
+    for (const route of ["app/api/shopify/connect/route.ts", "app/api/shopify/callback/route.ts"]) {
+      expect(read(path.join(SRC, route)), route).toContain('hasPermission("shopify.manage")');
+    }
+  });
+
+  it("the Shopify webhook verifies the signature before doing anything", () => {
+    expect(read(path.join(SRC, "app/api/shopify/webhooks/route.ts"))).toContain("verifyWebhookHmac(");
+  });
+});

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getCampaignPerformance } from "@/lib/campaign-metrics";
 import { AddCampaignMembersForm } from "@/components/campaign-forms";
+import { requirePermission } from "@/lib/dal";
 
 const PAGE_SIZE = 50;
 
@@ -17,6 +18,7 @@ export default async function CampaignDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ page?: string }>;
 }) {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const { id } = await params;
   const { page: pageParam } = await searchParams;
   const page = Math.max(1, Number(pageParam) || 1);

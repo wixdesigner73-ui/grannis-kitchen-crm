@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { addCalendarDays, startOfKarachiDay, todayDateKey } from "@/lib/time";
+import { requirePermission } from "@/lib/dal";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
@@ -11,6 +12,7 @@ type ProductRow = { product: string; quantity: number; revenue: number };
 type DayRow = { day: string; revenue: number };
 
 export default async function ReportsPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   // Raw SQL, not fetch-everything-into-Node: this report aggregates across
   // the full order/call-log history (tens of thousands of rows once real
   // data is imported), and Prisma's groupBy can't aggregate a field from a

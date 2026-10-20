@@ -1,8 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { LEAD_CATEGORY_LABELS, assignmentDayWindow } from "@/lib/assignment";
 import { RunAssignmentButton, ReassignForm, UnassignButton, BulkAssignForm } from "@/components/assignment-controls";
+import { requirePermission } from "@/lib/dal";
 
 export default async function AssignmentsPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   // Same reasoning as the assignment engine: nextContactDate is a full
   // timestamp, so "due by today" must mean "before tomorrow", not "at or
   // before midnight today" — otherwise same-day imports never show up.

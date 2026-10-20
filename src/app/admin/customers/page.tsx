@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { ThemedSelect } from "@/components/themed-select";
+import { requirePermission } from "@/lib/dal";
 
 const PAGE_SIZE = 25;
 
@@ -18,6 +19,7 @@ export default async function CustomersPage({
 }: {
   searchParams: Promise<{ q?: string; status?: string; page?: string }>;
 }) {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const { q, status, page: pageParam } = await searchParams;
   const page = Math.max(1, Number(pageParam) || 1);
 

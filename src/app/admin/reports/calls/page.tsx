@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { ThemedSelect } from "@/components/themed-select";
 import { getCallActivity, CALL_ACTIVITY_PAGE_SIZE, type DateRangeKey } from "@/lib/call-activity";
+import { requirePermission } from "@/lib/dal";
 
 const RANGE_OPTIONS: { value: DateRangeKey; label: string }[] = [
   { value: "today", label: "Today" },
@@ -19,6 +20,7 @@ export default async function CallActivityPage({
 }: {
   searchParams: Promise<{ range?: string; from?: string; to?: string; agentId?: string; outcome?: string; page?: string }>;
 }) {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const { range: rangeParam, from, to, agentId, outcome, page: pageParam } = await searchParams;
   const range: DateRangeKey = (["today", "yesterday", "7d", "custom"] as const).includes(rangeParam as DateRangeKey)
     ? (rangeParam as DateRangeKey)

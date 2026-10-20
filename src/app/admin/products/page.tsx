@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { AddProductForm, ProductRow } from "@/components/product-management";
+import { requirePermission } from "@/lib/dal";
 
 const PAGE_SIZE = 50;
 
@@ -9,6 +10,7 @@ export default async function ProductsPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const { q, page: pageParam } = await searchParams;
   const page = Math.max(1, Number(pageParam) || 1);
 

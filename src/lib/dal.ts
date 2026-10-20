@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { isSessionRevoked } from "@/lib/session-validity";
+import { can, effectiveRole, homePathFor, type EffectiveRole, type Permission } from "@/lib/permissions";
 import type { Role } from "@/generated/prisma/enums";
 
 // Data Access Layer: the single place that actually enforces authorization.
@@ -18,7 +19,8 @@ import type { Role } from "@/generated/prisma/enums";
 export type AppSession = {
   user: {
     id: string;
-    role: Role; // the CURRENT role from the database, not the one in the cookie
+    role: Role; // the CURRENT role from the database, not the one in the cookie (ADMIN for accounts from before the four roles)
+    effectiveRole: EffectiveRole; // ADMIN counts as OWNER; use this for every decision
     name: string | null;
     email: string | null;
     mustChangePassword: boolean;
@@ -45,7 +47,14 @@ const lookupSession = cache(async (): Promise<SessionLookup> => {
   return {
     status: "ok",
     session: {
-      user: { id: user.id, role: user.role, name: user.name, email: user.email, mustChangePassword: user.mustChangePassword },
+      user: {
+        id: user.id,
+        role: user.role,
+        effectiveRole: effectiveRole(user.role),
+        name: user.name,
+        email: user.email,
+        mustChangePassword: user.mustChangePassword,
+      },
     },
   };
 });
@@ -66,10 +75,31 @@ export async function requireSession(options: { allowPasswordChange?: boolean } 
   return lookup.session;
 }
 
+// The listed roles are compared as EFFECTIVE roles: listing "ADMIN" admits the Owner
+// and ADMIN accounts (they are the same thing), listing "AGENT" admits agents only.
+// Existing actions keep working exactly as before; a Manager or WhatsApp operator
+// is not admitted by "ADMIN" or "AGENT" (that opens up screen by screen in T4b).
+// Someone who is refused goes to their own home page, which never refuses them.
 export async function requireRole(...roles: Role[]): Promise<AppSession> {
   const session = await requireSession();
-  if (!roles.includes(session.user.role)) {
-    redirect(session.user.role === "ADMIN" ? "/admin" : "/agent");
+  const allowed = new Set(roles.map(effectiveRole));
+  if (!allowed.has(session.user.effectiveRole)) {
+    redirect(homePathFor(session.user.effectiveRole));
   }
   return session;
+}
+
+// The permission check every new action and page uses (matrix: src/lib/permissions.ts).
+export async function requirePermission(permission: Permission): Promise<AppSession> {
+  const session = await requireSession();
+  if (!can(session.user.effectiveRole, permission)) {
+    redirect(homePathFor(session.user.effectiveRole));
+  }
+  return session;
+}
+
+// Same check, for route handlers that answer with a status instead of redirecting.
+export async function hasPermission(permission: Permission): Promise<AppSession | null> {
+  const session = await getSession();
+  return session && can(session.user.effectiveRole, permission) ? session : null;
 }

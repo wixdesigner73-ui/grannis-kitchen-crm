@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/dal";
+import { hasPermission } from "@/lib/dal";
 import { prisma } from "@/lib/prisma";
 import { verifyHmac, exchangeCodeForToken } from "@/lib/shopify/oauth";
 
@@ -9,8 +9,8 @@ import { verifyHmac, exchangeCodeForToken } from "@/lib/shopify/oauth";
 // connection (spec: "store Shopify IDs to prevent duplicate records" and
 // "connect Shopify store securely").
 export async function GET(req: NextRequest) {
-  const session = await getSession(); // validated against the database
-  if (!session || session.user.role !== "ADMIN") {
+  const session = await hasPermission("shopify.manage"); // Owner (or ADMIN) only, checked against the database
+  if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

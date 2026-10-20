@@ -1,4 +1,5 @@
 import { getAgentPerformance } from "@/lib/dashboard-metrics";
+import { requirePermission } from "@/lib/dal";
 import { ToggleAgentStatusButton } from "@/components/toggle-agent-status-button";
 import { ToggleAgentDutyButton } from "@/components/toggle-agent-duty-button";
 import { AddAgentForm, DeleteAgentButton, ResetPasswordButton } from "@/components/agent-management";
@@ -8,6 +9,7 @@ function formatMoney(value: number) {
 }
 
 export default async function TeamAnalyticsPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const performance = await getAgentPerformance();
 
   return (

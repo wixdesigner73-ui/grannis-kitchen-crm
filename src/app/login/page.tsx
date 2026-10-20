@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/dal";
+import { homePathFor } from "@/lib/permissions";
 import { LoginForm } from "./login-form";
 
 export default async function LoginPage({
@@ -11,7 +12,7 @@ export default async function LoginPage({
   // straight to their area. A revoked or expired session just sees the form.
   const session = await getSession();
   if (session) {
-    redirect(session.user.role === "ADMIN" ? "/admin" : "/agent");
+    redirect(homePathFor(session.user.effectiveRole));
   }
 
   const { callbackUrl, changed } = await searchParams;

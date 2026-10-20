@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { ConnectShopifyForm, SyncControls } from "@/components/shopify-controls";
+import { requirePermission } from "@/lib/dal";
 
 function formatDateTime(value: Date | null | undefined) {
   if (!value) return "—";
@@ -11,6 +12,7 @@ export default async function ShopifyIntegrationPage({
 }: {
   searchParams: Promise<{ error?: string; connected?: string }>;
 }) {
+  await requirePermission("shopify.manage"); // Owner only
   const { error, connected } = await searchParams;
   const connection = await prisma.shopifyConnection.findFirst({
     include: { syncLogs: { orderBy: { startedAt: "desc" }, take: 10 } },

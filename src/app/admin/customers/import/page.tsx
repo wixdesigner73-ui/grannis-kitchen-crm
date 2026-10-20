@@ -1,6 +1,9 @@
 import { CsvImportForm } from "@/components/csv-import-form";
+import { requirePermission } from "@/lib/dal";
 
-export default function ImportCustomersPage() {
+export default async function ImportCustomersPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
+
   return (
     <div>
       <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Import Customers</h1>

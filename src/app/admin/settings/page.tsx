@@ -2,8 +2,10 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_SEGMENT_THRESHOLDS, type SegmentThresholds } from "@/lib/scoring";
 import { StatusRuleRow, DailyLeadTargetForm, SegmentThresholdsForm, RecalculateScoresButton } from "@/components/settings-forms";
+import { requirePermission } from "@/lib/dal";
 
 export default async function SettingsPage() {
+  await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const [statusRules, dailyLeadTarget, segmentThresholdsSetting] = await Promise.all([
     prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.setting.findUnique({ where: { key: "DAILY_LEAD_TARGET_PER_AGENT" } }),

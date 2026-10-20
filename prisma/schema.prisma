@@ -10,9 +10,14 @@ datasource db {
   provider = "postgresql"
 }
 
+// ADMIN is never removed or rewritten: the code treats it as OWNER
+// (src/lib/permissions.ts effectiveRole), so existing admin accounts keep working.
 enum Role {
   ADMIN
+  OWNER
+  MANAGER
   AGENT
+  WHATSAPP_OPERATOR
 }
 
 enum AgentStatus {

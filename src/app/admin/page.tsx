@@ -1,11 +1,32 @@
 import Link from "next/link";
 import { getDailyKpis, getCustomerHealth } from "@/lib/dashboard-metrics";
+import { requirePermission } from "@/lib/dal";
+import { can } from "@/lib/permissions";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
 }
 
-export default async function AdminDashboardPage() {
+// The home of the admin area. The Owner sees the dashboard; a Manager (who may not
+// open the existing screens yet) sees a short welcome. This page must never refuse
+// anyone who may enter the area: it is where everyone who is refused elsewhere lands.
+export default async function AdminHomePage() {
+  const session = await requirePermission("admin.area");
+  if (!can(session.user.effectiveRole, "legacyAdmin.area")) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Welcome, {session.user.name ?? "Manager"}</h1>
+        <p className="max-w-xl text-sm text-slate-600 dark:text-slate-300">
+          Your tools (report uploads, the Stop list, duty hours and more) will appear here as they are added. For now you can
+          manage agents and WhatsApp operators under <strong>Users</strong>.
+        </p>
+      </div>
+    );
+  }
+  return <AdminDashboard />;
+}
+
+async function AdminDashboard() {
   // Sequential, not Promise.all: the local dev Postgres enforces a hard
   // connection_limit=10 server-side, and each of these already fans out
   // several queries internally.
