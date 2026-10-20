@@ -536,6 +536,17 @@ Reorder-timing readiness (pure `isOrderFinal`): DELIVERED/RETURNED/CANCELLED are
 ### 5.9 Tests (fixtures built from the template headers, then real samples)
 Header aliases and duplicates; missing required/important columns; DD/MM detection; wrong-day, mixed-day, empty-day; weekly window edges (Sunday boundary, 30 vs 31 days); duplicate invoice rows; idempotent re-upload; reversed arrival order (weekly before daily); status never goes backwards; replacement at 250 vs 251; test phone and test name; invalid phone kept in ledger; unknown username held then reclassified; 24-hour grouping edge cases (23:59 vs 24:01, three orders); status mapping unmapped word; large file performance (5 000 rows in a single transaction).
 
+### 5.10 T6 design changes and findings from the real files (added with T6a)
+The real etaps files and CRM_Report_Templates.xlsx were inspected for structure only (kept in the git-ignored `samples/`; no customer data is printed or committed).
+- **Files are .xlsx**, not CSV (Q7 resolved for the format); the date format is **`MM/DD/YYYY HH:mm`** (month first; proven from the real files, which contain many second numbers above 12 and no first number above 12), and an empty date cell contains a single `-`. T7's parser must refuse a file with any date it cannot read in exactly this format, instead of guessing. Header names used by the parser (T7) are the real ones, for example `#Invoice`, `Contact Number`, `Created By`, `Order Source`, `Order Type`, `Order Status`, `Total amount`, `Date`.
+- **Website orders** are created by the username `Shopify` with invoices like `#124500`; call and CSR orders use invoices like `2026/11444` and usernames like `CSR 1` and `Agent 1`. So `EtapsRole` has a `WEBSITE` value (seeded for `Shopify`), and the website invoice pattern setting is only a fallback for a blank or new username.
+- **Replacement** has three signals, any one is enough: total at or below the limit (setting, 250), Order Type `Replacement`, Order Source `Replacement`.
+- **Status words** seeded: Received and On Hold = open, Shipped, Delivered, Returned, Cancelled; any other word is UNMAPPED and raises the unresolved-order alert, never guessed.
+- **Reorder readiness**: requirements sections 3 and 4 word it differently (final status OR 17 days, versus final AND about 17 days). The Owner decided: the default is AND (the last order has a final status AND is at least 17 days old, counted from the real delivery date when there is one); the function still takes the mode as a parameter.
+- **Pure functions (T6a, no database change)**: `src/lib/ledger/order-state.ts`, `classify-order.ts`, `purchase-groups.ts` (24 hours counted from the FIRST order of a group), `aggregates.ts` (countable orders; the old `customer-aggregates.ts` stays in use until the ledger switch).
+- **Migrations (T6b)** are split in two and are additive only (no DROP, DELETE, UPDATE, RENAME or type change): M4 creates the new enums and tables (ReportUpload, ReportRowIssue, EtapsUser, OrderStatusMap, TestPhone, HeldOrderRow) with seed rows using `INSERT ... ON CONFLICT DO NOTHING`; M5 adds nullable or defaulted columns to `Order` and the `ETAPS` value to the `DataSource` enum. Existing orders are not backfilled in a migration; a separate, reviewed backfill script is a prerequisite for turning the ledger switch on.
+- **Held rows** (unknown source) live in their own `HeldOrderRow` table, so nothing is written to the `Order` table until the manager resolves the username.
+
 ---
 
 ## 6. Pending-sale lifecycle and matching
