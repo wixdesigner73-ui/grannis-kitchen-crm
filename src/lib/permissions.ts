@@ -99,6 +99,7 @@ export const PERMISSIONS = {
   // OWNER ONLY (requirements 5.4, 6A, 8): the Manager must never see or edit these
   "costSettings.view": [O],
   "costSettings.edit": [O],
+  "switches.manage": [O], // the switches that turn the new behaviour on, one at a time (docs/PLAN.md 13.6)
   "capacity.costBenefit": [O],
   "shopify.manage": [O],
   "emailIntake.manage": [O],

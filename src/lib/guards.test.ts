@@ -96,7 +96,7 @@ describe("every admin page and area layout checks the permission", () => {
   const adminPages = walk(path.join(SRC, "app", "admin"), (f) => f.endsWith("page.tsx"));
 
   it("finds the admin pages", () => {
-    expect(adminPages.length).toBeGreaterThanOrEqual(14);
+    expect(adminPages.length).toBeGreaterThanOrEqual(15);
   });
 
   for (const file of adminPages) {
@@ -106,7 +106,16 @@ describe("every admin page and area layout checks the permission", () => {
   }
 
   it("the screens that existed before the four roles are OWNER-only (legacyAdmin.area, or shopify.manage)", () => {
-    const ownerOnlyPages = adminPages.filter((f) => !["app/admin/page.tsx", "app/admin/users/page.tsx"].includes(rel(f)));
+    // The pages with their own permission (the home, and the screens built for the Manager too).
+    const ownPermission: Record<string, string> = {
+      "app/admin/page.tsx": "admin.area",
+      "app/admin/users/page.tsx": "users.view",
+      "app/admin/business-settings/page.tsx": "settings.rules",
+    };
+    for (const [page, permission] of Object.entries(ownPermission)) {
+      expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
+    }
+    const ownerOnlyPages = adminPages.filter((f) => !(rel(f) in ownPermission));
     expect(ownerOnlyPages.length).toBeGreaterThanOrEqual(12);
     for (const file of ownerOnlyPages) {
       expect(read(file), rel(file)).toMatch(/requirePermission\("(legacyAdmin\.area|shopify\.manage)"\)/);

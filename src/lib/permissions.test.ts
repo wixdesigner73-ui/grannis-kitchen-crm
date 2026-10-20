@@ -47,7 +47,7 @@ describe("the permission matrix (docs/PLAN.md 8.2)", () => {
   });
 
   it("OWNER-ONLY settings and views are invisible to the Manager and everyone else", () => {
-    for (const permission of ["costSettings.view", "costSettings.edit", "capacity.costBenefit", "shopify.manage", "emailIntake.manage"] as Permission[]) {
+    for (const permission of ["costSettings.view", "costSettings.edit", "switches.manage", "capacity.costBenefit", "shopify.manage", "emailIntake.manage"] as Permission[]) {
       expect(rolesWith(permission)).toEqual(["OWNER"]);
       expect(can("MANAGER", permission)).toBe(false);
       expect(can("ADMIN", permission)).toBe(true); // ADMIN is the Owner

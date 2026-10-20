@@ -10,6 +10,7 @@ const OWNER_LINKS = [
   { href: "/admin/assignments", label: "Assignments" },
   { href: "/admin/agents", label: "Team Analytics" },
   { href: "/admin/users", label: "Users" },
+  { href: "/admin/business-settings", label: "Business settings" },
   { href: "/admin/products", label: "Products" },
   { href: "/admin/campaigns", label: "Campaigns" },
   { href: "/admin/reports", label: "Reports" },
@@ -22,6 +23,7 @@ const OWNER_LINKS = [
 const MANAGER_LINKS = [
   { href: "/admin", label: "Home" },
   { href: "/admin/users", label: "Users" },
+  { href: "/admin/business-settings", label: "Business settings" },
 ];
 
 const AGENT_LINKS = [

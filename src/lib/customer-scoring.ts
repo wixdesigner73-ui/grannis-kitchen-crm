@@ -1,12 +1,13 @@
 import { Prisma } from "@/generated/prisma/client";
-import { computePriorityScore, computeSegment, DEFAULT_SEGMENT_THRESHOLDS, type SegmentThresholds } from "@/lib/scoring";
+import { computePriorityScore, computeSegment, type SegmentThresholds } from "@/lib/scoring";
+import { getSetting } from "@/lib/settings/store";
 
 type DbClient = Prisma.TransactionClient;
 
+// The SEGMENT_THRESHOLDS setting (registry: src/lib/settings/registry.ts): the saved
+// values merged over the defaults, or the defaults if nothing valid is saved.
 export async function loadSegmentThresholds(db: DbClient): Promise<SegmentThresholds> {
-  const setting = await db.setting.findUnique({ where: { key: "SEGMENT_THRESHOLDS" } });
-  if (!setting) return DEFAULT_SEGMENT_THRESHOLDS;
-  return { ...DEFAULT_SEGMENT_THRESHOLDS, ...(setting.value as Partial<SegmentThresholds>) };
+  return getSetting("SEGMENT_THRESHOLDS", db);
 }
 
 export async function recomputeCustomerScore(

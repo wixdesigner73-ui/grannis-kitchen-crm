@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { LEAD_CATEGORY_LABELS, assignmentDayWindow } from "@/lib/assignment";
 import { RunAssignmentButton, ReassignForm, UnassignButton, BulkAssignForm } from "@/components/assignment-controls";
 import { requirePermission } from "@/lib/dal";
+import { getSetting } from "@/lib/settings/store";
 
 export default async function AssignmentsPage() {
   await requirePermission("legacyAdmin.area"); // Owner only until T4b
@@ -9,7 +10,7 @@ export default async function AssignmentsPage() {
   // timestamp, so "due by today" must mean "before tomorrow", not "at or
   // before midnight today" — otherwise same-day imports never show up.
   // All of it in Karachi business time (src/lib/time.ts).
-  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow();
+  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow(new Date(), await getSetting("RECENT_ORDER_DAYS", prisma));
 
   const [agents, assignments, unassignedEligible] = await Promise.all([
     prisma.user.findMany({ where: { role: "AGENT", agentStatus: "ACTIVE" }, orderBy: { name: "asc" } }),

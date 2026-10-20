@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RECENT_ORDER_GRACE_DAYS, assignmentDayWindow } from "@/lib/assignment";
+import { SETTINGS } from "@/lib/settings/registry";
 
 describe("assignmentDayWindow (Karachi business day)", () => {
   it("uses the Karachi day for assignDate even when the server clock is still on the previous UTC day", () => {
@@ -23,6 +24,16 @@ describe("assignmentDayWindow (Karachi business day)", () => {
     expect(RECENT_ORDER_GRACE_DAYS).toBe(14);
     const w = assignmentDayWindow(new Date("2026-10-17T04:00:00Z"));
     expect(w.recentOrderCutoff.toISOString()).toBe("2026-10-02T19:00:00.000Z"); // start of Karachi 3 Oct
+  });
+
+  it("uses the recent-order window it is given (the RECENT_ORDER_DAYS setting)", () => {
+    const now = new Date("2026-10-17T04:00:00Z");
+    expect(assignmentDayWindow(now, 7).recentOrderCutoff.toISOString()).toBe("2026-10-09T19:00:00.000Z"); // start of Karachi 10 Oct
+    expect(assignmentDayWindow(now, 0).recentOrderCutoff.toISOString()).toBe("2026-10-16T19:00:00.000Z"); // start of today
+  });
+
+  it("the old constant names still equal the registry defaults", () => {
+    expect(RECENT_ORDER_GRACE_DAYS).toBe(SETTINGS.RECENT_ORDER_DAYS.default);
   });
 
   it("works across a month end", () => {

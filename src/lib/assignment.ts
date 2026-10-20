@@ -1,25 +1,20 @@
 import { Prisma } from "@/generated/prisma/client";
 import { addCalendarDays, dateKeyToDbDate, karachiDateKey, startOfKarachiDay } from "@/lib/time";
+import { SETTINGS } from "@/lib/settings/registry";
+import { getSetting } from "@/lib/settings/store";
 
-export const DEFAULT_DAILY_LEAD_TARGET = 130;
+// These numbers are settings (src/lib/settings/registry.ts, ground rule 8). The
+// constants below are only their defaults, kept under the old names.
+export const DEFAULT_DAILY_LEAD_TARGET = SETTINGS.DAILY_LEAD_TARGET_PER_AGENT.default;
 
 // A customer who ordered within the last 2 weeks doesn't need a call yet —
 // they're not due for reorder follow-up, so they're excluded from the
 // calling queue regardless of nextContactDate (which may be stale/unrelated,
 // e.g. from a bulk import that doesn't know the customer's order recency).
-export const RECENT_ORDER_GRACE_DAYS = 14;
+// The window is the RECENT_ORDER_DAYS setting (default 14).
+export const RECENT_ORDER_GRACE_DAYS = SETTINGS.RECENT_ORDER_DAYS.default;
 
-export const DEFAULT_LEAD_MIX: Record<string, number> = {
-  REORDER_HIGH_VALUE: 20,
-  FOLLOW_UP: 15,
-  NO_ANSWER: 20,
-  BUSY: 10,
-  ALREADY_USING: 15,
-  WHATSAPP_DETAILS: 10,
-  WEBSITE_ORDER_OPPORTUNITY: 10,
-  DORMANT_REACTIVATION: 15,
-  OTHER_ELIGIBLE: 15,
-};
+export const DEFAULT_LEAD_MIX: Record<string, number> = SETTINGS.DAILY_LEAD_MIX_DEFAULTS.default;
 
 export const LEAD_CATEGORY_LABELS: Record<string, string> = {
   REORDER_HIGH_VALUE: "Reorder / High Value",
@@ -63,14 +58,15 @@ export function categorizeCustomer(customer: Pick<EligibleCustomer, "segment" | 
 // server's own time zone, see src/lib/time.ts):
 //   assignDate        - the Karachi calendar day as a @db.Date value (UTC midnight)
 //   eligibilityCutoff - the end of that Karachi day, as an exact moment
-//   recentOrderCutoff - the start of the Karachi day RECENT_ORDER_GRACE_DAYS earlier
+//   recentOrderCutoff - the start of the Karachi day `recentOrderDays` earlier
+// (the RECENT_ORDER_DAYS setting; the default is used when no value is passed)
 // Shared by the assignment engine and the admin assignments page.
-export function assignmentDayWindow(now: Date = new Date()) {
+export function assignmentDayWindow(now: Date = new Date(), recentOrderDays: number = RECENT_ORDER_GRACE_DAYS) {
   const dayKey = karachiDateKey(now);
   return {
     assignDate: dateKeyToDbDate(dayKey),
     eligibilityCutoff: startOfKarachiDay(addCalendarDays(dayKey, 1)),
-    recentOrderCutoff: startOfKarachiDay(addCalendarDays(dayKey, -RECENT_ORDER_GRACE_DAYS)),
+    recentOrderCutoff: startOfKarachiDay(addCalendarDays(dayKey, -recentOrderDays)),
   };
 }
 
@@ -170,18 +166,15 @@ export async function generateDailyAssignments(
   // not a bare date. Comparing against midnight-today would make anything due
   // later today invisible until tomorrow, which silently broke same-day
   // eligibility for bulk imports.
-  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow(date);
-
-  const [targetSetting, mixSetting, agents] = await Promise.all([
-    prisma.setting.findUnique({ where: { key: "DAILY_LEAD_TARGET_PER_AGENT" } }),
-    prisma.setting.findUnique({ where: { key: "DAILY_LEAD_MIX_DEFAULTS" } }),
+  const [dailyTarget, leadMix, recentOrderDays, agents] = await Promise.all([
+    getSetting("DAILY_LEAD_TARGET_PER_AGENT", prisma),
+    getSetting("DAILY_LEAD_MIX_DEFAULTS", prisma),
+    getSetting("RECENT_ORDER_DAYS", prisma),
     // Off-duty agents keep their existing assigned leads but don't receive
     // new ones until the admin marks them back on duty.
     prisma.user.findMany({ where: { role: "AGENT", agentStatus: "ACTIVE", onDuty: true }, select: { id: true } }),
   ]);
-
-  const dailyTarget = Number(targetSetting?.value ?? DEFAULT_DAILY_LEAD_TARGET);
-  const leadMix = (mixSetting?.value as Record<string, number>) ?? DEFAULT_LEAD_MIX;
+  const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow(date, recentOrderDays);
   const agentIds = agents.map((a) => a.id);
 
   // Running this more than once for the same day (e.g. admin clicks "Run
