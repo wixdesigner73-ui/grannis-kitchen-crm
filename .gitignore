@@ -53,3 +53,12 @@ cust.xlsx
 /.agents
 /.windsurf
 /skills-lock.json
+
+# database backups made by scripts/backup-db.ps1 and their companion files
+# (they contain customer data and must never be committed)
+*.dump
+*.dump.*
+*.list.txt
+
+# real etaps sample/report files (customer data) — read locally only
+/samples

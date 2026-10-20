@@ -13,6 +13,11 @@ import { PrismaClient } from "../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { normalizePhone } from "../src/lib/csv-import";
 import { computeSegment, computePriorityScore, DEFAULT_SEGMENT_THRESHOLDS } from "../src/lib/scoring";
+import { assertSafeDatabaseUrl } from "../src/lib/db-guard";
+
+// This script DELETES every customer, order, call and agent before importing.
+// It must only ever run against a database on this computer.
+assertSafeDatabaseUrl(process.env.DATABASE_URL, { requireUrl: true });
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
 const prisma = new PrismaClient({ adapter });

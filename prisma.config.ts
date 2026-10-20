@@ -2,6 +2,12 @@
 // npm install --save-dev prisma dotenv
 import "dotenv/config";
 import { defineConfig } from "prisma/config";
+import { assertSafeDatabaseUrl } from "./src/lib/db-guard";
+
+// Every `prisma` command loads this file, so this one check covers migrate,
+// db push, studio, generate and so on. It refuses a non-local database anywhere
+// except Railway's own servers, where it stays inactive (src/lib/db-guard.ts).
+assertSafeDatabaseUrl(process.env["DATABASE_URL"]);
 
 export default defineConfig({
   schema: "prisma/schema.prisma",

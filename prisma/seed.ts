@@ -4,6 +4,11 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { seedDummyData } from "./seed-dummy-data";
 import { recomputeAllCustomerScores } from "../src/lib/customer-scoring";
 import { DEFAULT_SEGMENT_THRESHOLDS } from "../src/lib/scoring";
+import { assertSafeDatabaseUrl } from "../src/lib/db-guard";
+
+// This script overwrites status rules and settings and inserts demo data and
+// demo users. It must only ever run against a database on this computer.
+assertSafeDatabaseUrl(process.env.DATABASE_URL, { requireUrl: true });
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
 const prisma = new PrismaClient({ adapter });
