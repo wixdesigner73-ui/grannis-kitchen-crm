@@ -55,6 +55,9 @@ export function AppShell({
             <span className="text-sm text-slate-600 dark:text-slate-300">
               {name} · {role === "ADMIN" ? "Admin" : "Agent"}
             </span>
+            <Link href="/account/password" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
+              Change password
+            </Link>
             <form action={logout}>
               <button type="submit" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
                 Sign out

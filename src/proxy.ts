@@ -4,17 +4,16 @@ import { auth } from "@/auth";
 // authorization happens server-side in each protected layout/page/action —
 // see the note in `docs/app/guides/authentication.md`: Proxy must never be
 // the only line of defense.
+//
+// The login page is deliberately left alone here: whether someone who looks
+// signed in should skip it is decided by the page itself, which checks the
+// session against the database. Redirecting from here would loop forever for a
+// cookie that is still present but has been revoked (see src/lib/dal.ts).
 export default auth((req) => {
   const { pathname } = req.nextUrl;
   const session = req.auth;
 
-  if (pathname === "/login") {
-    if (session) {
-      const destination = session.user.role === "ADMIN" ? "/admin" : "/agent";
-      return Response.redirect(new URL(destination, req.nextUrl));
-    }
-    return;
-  }
+  if (pathname === "/login") return;
 
   if (!session) {
     const loginUrl = new URL("/login", req.nextUrl);

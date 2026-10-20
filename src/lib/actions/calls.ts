@@ -7,21 +7,38 @@ import { computeNextContactDate } from "@/lib/calling";
 import { recomputeCustomerAggregates } from "@/lib/customer-aggregates";
 import { recomputeCustomerScore } from "@/lib/customer-scoring";
 import { NEW_PRODUCT_SENTINEL } from "@/lib/constants";
+import { firstFailure, futureDateTimeField, idField, keyField, parseOrderRows, textField, wholeNumberField } from "@/lib/validation";
 
 export type RecordCallState = { error?: string; success?: boolean } | undefined;
 
 export async function recordCallOutcome(_state: RecordCallState, formData: FormData): Promise<RecordCallState> {
   const session = await requireRole("AGENT", "ADMIN");
 
-  const customerId = formData.get("customerId") as string | null;
-  const outcomeKey = formData.get("outcomeKey") as string | null;
-  const notes = (formData.get("notes") as string | null)?.trim() || null;
-  const callDurationRaw = formData.get("callDurationSeconds") as string | null;
-  const callDurationSeconds = callDurationRaw ? Number(callDurationRaw) : null;
-
-  if (!customerId || !outcomeKey) {
+  // Everything from the form is untrusted: ids, numbers and text are checked
+  // here before anything is read or written (src/lib/validation.ts).
+  const customerIdField = idField(formData.get("customerId"), "Customer");
+  const outcomeField = keyField(formData.get("outcomeKey"), "Outcome");
+  if (!customerIdField.ok || !outcomeField.ok) {
     return { error: "Select an outcome before saving the call." };
   }
+  const notesField = textField(formData.get("notes"), "Notes", { max: 2000 });
+  const durationField = wholeNumberField(formData.get("callDurationSeconds"), "Call duration (seconds)", 0, 86_400);
+  const followUpField = futureDateTimeField(formData.get("followUpAt"), "Follow-up time");
+  const orderRowsField = parseOrderRows(
+    formData.getAll("productId"),
+    formData.getAll("quantity"),
+    formData.getAll("newProductName"),
+    formData.getAll("newProductPrice"),
+    NEW_PRODUCT_SENTINEL
+  );
+  const invalid = firstFailure(notesField, durationField, followUpField, orderRowsField);
+  if (invalid) return { error: invalid };
+
+  const customerId = customerIdField.value;
+  const outcomeKey = outcomeField.value;
+  const notes = notesField.ok ? notesField.value : null;
+  const callDurationSeconds = durationField.ok ? durationField.value : null;
+  const orderRows = orderRowsField.ok ? orderRowsField.value : [];
 
   const [customer, rule] = await Promise.all([
     prisma.customer.findUnique({ where: { id: customerId } }),
@@ -34,14 +51,7 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
     return { error: "This customer is on the Do Not Call Again list and cannot be logged." };
   }
 
-  const productIds = formData.getAll("productId") as string[];
-  const quantities = formData.getAll("quantity") as string[];
-  const newProductNames = formData.getAll("newProductName") as string[];
-  const newProductPrices = formData.getAll("newProductPrice") as string[];
-
-  const rowIsValid = (i: number) =>
-    productIds[i] !== NEW_PRODUCT_SENTINEL ? Boolean(productIds[i]) : Boolean(newProductNames[i]?.trim());
-  const hasOrderItems = outcomeKey === "ORDERED" && productIds.some((_, i) => rowIsValid(i));
+  const hasOrderItems = outcomeKey === "ORDERED" && orderRows.length > 0;
 
   if (outcomeKey === "ORDERED" && !hasOrderItems) {
     return { error: "Add at least one product for an order outcome." };
@@ -55,14 +65,8 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
   // contact date and the callback's due date/time, so the agent is
   // reminded at that moment via the Callbacks page.
   let nextContactDate = computeNextContactDate(rule, now);
-  if (outcomeKey === "FOLLOW_UP") {
-    const followUpAtRaw = formData.get("followUpAt") as string | null;
-    if (followUpAtRaw) {
-      const followUpAt = new Date(followUpAtRaw);
-      if (!Number.isNaN(followUpAt.getTime())) {
-        nextContactDate = followUpAt;
-      }
-    }
+  if (outcomeKey === "FOLLOW_UP" && followUpField.ok && followUpField.value) {
+    nextContactDate = followUpField.value;
   }
 
   const attemptNumber = customer.attemptCount + 1;
@@ -71,27 +75,25 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
     let resultingOrderId: string | undefined;
 
     if (hasOrderItems) {
-      const existingIds = productIds.filter((id) => id && id !== NEW_PRODUCT_SENTINEL);
+      const existingIds = orderRows.filter((row) => row.productId !== NEW_PRODUCT_SENTINEL).map((row) => row.productId);
       const existingProducts = await tx.product.findMany({ where: { id: { in: existingIds } } });
       const priceById = new Map(existingProducts.map((p) => [p.id, Number(p.price)]));
 
       const items: { productId: string; quantity: number; unitPrice: number }[] = [];
-      for (let i = 0; i < productIds.length; i++) {
-        if (!rowIsValid(i)) continue;
-        const quantity = Math.max(1, Number(quantities[i]) || 1);
+      for (const row of orderRows) {
+        const quantity = row.quantity;
 
-        if (productIds[i] === NEW_PRODUCT_SENTINEL) {
+        if (row.productId === NEW_PRODUCT_SENTINEL) {
           // Agent is adding a product that isn't in the catalog yet — create
           // it now so it also shows up in the admin Products dashboard.
-          const name = newProductNames[i].trim();
-          const unitPrice = Math.max(0, Number(newProductPrices[i]) || 0);
+          const unitPrice = row.newProductPrice ?? 0;
           const newProduct = await tx.product.create({
-            data: { name, price: unitPrice, category: "Agent Added" },
+            data: { name: row.newProductName!, price: unitPrice, category: "Agent Added" },
           });
           items.push({ productId: newProduct.id, quantity, unitPrice });
         } else {
-          const unitPrice = priceById.get(productIds[i]) ?? 0;
-          items.push({ productId: productIds[i], quantity, unitPrice });
+          const unitPrice = priceById.get(row.productId) ?? 0;
+          items.push({ productId: row.productId, quantity, unitPrice });
         }
       }
       const totalAmount = items.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
@@ -178,11 +180,15 @@ export type AddNoteState = { error?: string } | undefined;
 export async function addCustomerNote(_state: AddNoteState, formData: FormData): Promise<AddNoteState> {
   const session = await requireRole("AGENT", "ADMIN");
 
-  const customerId = formData.get("customerId") as string | null;
-  const body = (formData.get("body") as string | null)?.trim();
-
-  if (!customerId || !body) {
-    return { error: "Note cannot be empty." };
+  const customerIdField = idField(formData.get("customerId"), "Customer");
+  const bodyField = textField(formData.get("body"), "Note", { max: 5000, required: true });
+  if (!customerIdField.ok || !bodyField.ok || bodyField.value === null) {
+    return { error: bodyField.ok ? "Note cannot be empty." : bodyField.error };
+  }
+  const customerId = customerIdField.value;
+  const body = bodyField.value;
+  if (!(await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }))) {
+    return { error: "Customer not found." };
   }
 
   await prisma.customerNote.create({

@@ -52,6 +52,13 @@ describe("parseCustomerCsv", () => {
     expect(result.invalid[3].reason).toContain("More than one number");
   });
 
+  it("refuses a file with more rows than allowed, without parsing the rows", () => {
+    const rows = Array.from({ length: 6 }, (_, i) => `Person ${i},0301-00000${i}0`);
+    const big = ["Name,Phone", ...rows].join("\n");
+    expect(parseCustomerCsv(big, { maxRows: 5 })).toEqual({ valid: [], invalid: [], duplicatesInFile: 0, tooManyRows: true });
+    expect(parseCustomerCsv(big, { maxRows: 6 }).tooManyRows).toBeUndefined();
+  });
+
   it("returns nothing for an empty file", () => {
     expect(parseCustomerCsv("Name,Phone\n")).toEqual({ valid: [], invalid: [], duplicatesInFile: 0 });
   });

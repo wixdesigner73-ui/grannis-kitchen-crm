@@ -34,6 +34,15 @@ model User {
   // can pull someone out of new-lead rotation for a break/day off without
   // touching their account or call history.
   onDuty       Boolean     @default(true)
+
+  // Security (T3). sessionVersion is bumped on password change/reset (and later
+  // role change) to end every open session; a session without a version counts
+  // as 0, so sessions that exist at release time stay valid.
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt  DateTime?
+  sessionVersion     Int       @default(0)
+  lastLoginAt        DateTime?
+
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
@@ -79,16 +88,35 @@ model Setting {
 // blacklist changes, bulk imports, etc.) per spec section 24.
 model AuditLog {
   id         String   @id @default(cuid())
-  actorId    String
-  actor      User     @relation(fields: [actorId], references: [id])
+  // Null for events with no signed-in user (failed logins, system jobs).
+  // onDelete: Restrict keeps the existing foreign key exactly as it is.
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: Restrict)
   action     String
   targetType String
   targetId   String?
   metadata   Json?
+  // Old and new value of a change, and a hashed client address (never a raw one).
+  before     Json?
+  after      Json?
+  ip         String?
   createdAt  DateTime @default(now())
 
   @@index([actorId])
   @@index([targetType, targetId])
+  @@index([action, createdAt])
+  @@index([createdAt])
+}
+
+// Failed-login counters for the lockout (src/lib/login-throttle.ts). One row per
+// key: "email:<sha256 of the lower-cased email>" or "ip:<sha256 of the address>".
+// Locks are time-limited only; a successful login clears the key.
+model LoginAttempt {
+  key         String    @id
+  failures    Int       @default(0)
+  windowStart DateTime
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
 }
 
 // Where a record originated. Both CSV and Shopify are future ingestion

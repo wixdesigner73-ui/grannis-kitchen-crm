@@ -1,4 +1,4 @@
-import { auth } from "@/auth";
+import { requireSession } from "@/lib/dal";
 import { prisma } from "@/lib/prisma";
 import { LeadCard } from "@/components/lead-card";
 import { computeRecommendation, type PurchaseHistory } from "@/lib/recommendations";
@@ -37,8 +37,8 @@ export default async function AgentQueuePage({
   searchParams: Promise<{ status?: string }>;
 }) {
   const { status } = await searchParams;
-  const session = await auth();
-  const agentId = session!.user.id;
+  const session = await requireSession();
+  const agentId = session.user.id;
   const assignDate = todayDbDate(); // the Karachi calendar day, not the server's
 
   const statusFilter = status ? { customer: { currentStatusKey: status } } : {};

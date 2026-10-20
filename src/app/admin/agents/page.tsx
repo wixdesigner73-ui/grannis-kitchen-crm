@@ -1,7 +1,7 @@
 import { getAgentPerformance } from "@/lib/dashboard-metrics";
 import { ToggleAgentStatusButton } from "@/components/toggle-agent-status-button";
 import { ToggleAgentDutyButton } from "@/components/toggle-agent-duty-button";
-import { AddAgentForm, DeleteAgentButton } from "@/components/agent-management";
+import { AddAgentForm, DeleteAgentButton, ResetPasswordButton } from "@/components/agent-management";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
@@ -52,6 +52,7 @@ export default async function TeamAnalyticsPage() {
                 <td className="px-4 py-2">
                   <div className="flex items-center gap-3">
                     <ToggleAgentStatusButton agentId={p.agent.id} status={p.agent.agentStatus} />
+                    <ResetPasswordButton userId={p.agent.id} userName={p.agent.name} />
                     <DeleteAgentButton agentId={p.agent.id} agentName={p.agent.name} />
                   </div>
                 </td>

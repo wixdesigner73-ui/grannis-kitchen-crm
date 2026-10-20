@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { auth } from "@/auth";
+import { getSession } from "@/lib/dal";
 import { buildAuthorizeUrl, normalizeShopDomain } from "@/lib/shopify/oauth";
 
 // Step 1: admin submits their shop domain here, we redirect to Shopify's
 // consent screen. `state` is a nonce we verify on the callback to prevent
 // CSRF (spec: "authenticate using Shopify's supported app/authentication flow").
 export async function GET(req: NextRequest) {
-  const session = await auth();
+  const session = await getSession(); // validated against the database
   if (!session || session.user.role !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

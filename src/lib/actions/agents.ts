@@ -1,12 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
+import { checkNewPassword, describePasswordProblems, hashPassword } from "@/lib/password";
+import { emailField, firstFailure, isValidId, textField } from "@/lib/validation";
 
 export async function toggleAgentStatus(agentId: string) {
   const session = await requireRole("ADMIN");
+  if (!isValidId(agentId)) return;
 
   const agent = await prisma.user.findUnique({ where: { id: agentId } });
   if (!agent || agent.role !== "AGENT") return;
@@ -33,6 +35,7 @@ export async function toggleAgentStatus(agentId: string) {
 // admin reassigns those explicitly from the Assignments page if needed.
 export async function toggleAgentDuty(agentId: string) {
   const session = await requireRole("ADMIN");
+  if (!isValidId(agentId)) return;
 
   const agent = await prisma.user.findUnique({ where: { id: agentId } });
   if (!agent || agent.role !== "AGENT") return;
@@ -59,20 +62,26 @@ export type CreateAgentState = { error?: string; success?: string } | undefined;
 export async function createAgent(_state: CreateAgentState, formData: FormData): Promise<CreateAgentState> {
   const session = await requireRole("ADMIN");
 
-  const name = (formData.get("name") as string | null)?.trim();
-  const email = (formData.get("email") as string | null)?.trim().toLowerCase();
-  const password = formData.get("password") as string | null;
+  const nameField = textField(formData.get("name"), "Name", { max: 100, required: true });
+  const emailResult = emailField(formData.get("email"), "Email", { required: true });
+  const invalid = firstFailure(nameField, emailResult);
+  if (invalid) return { error: invalid };
+  const name = nameField.ok ? nameField.value! : "";
+  const email = emailResult.ok ? emailResult.value! : "";
 
-  if (!name) return { error: "Name is required." };
-  if (!email) return { error: "Email is required." };
-  if (!password || password.length < 8) return { error: "Password must be at least 8 characters." };
+  // The password is used exactly as typed (no trimming).
+  const password = formData.get("password");
+  if (typeof password !== "string" || password === "") return { error: "Password is required." };
+  const problems = checkNewPassword(password, { email });
+  if (problems.length > 0) return { error: describePasswordProblems(problems) };
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return { error: `An account with ${email} already exists.` };
 
-  const passwordHash = await bcrypt.hash(password, 12);
+  const passwordHash = await hashPassword(password);
   const agent = await prisma.user.create({
-    data: { name, email, passwordHash, role: "AGENT", agentStatus: "ACTIVE" },
+    // A new agent must choose their own password at the first sign-in.
+    data: { name, email, passwordHash, role: "AGENT", agentStatus: "ACTIVE", mustChangePassword: true },
   });
 
   await prisma.auditLog.create({
@@ -80,7 +89,7 @@ export async function createAgent(_state: CreateAgentState, formData: FormData):
   });
 
   revalidatePath("/admin/agents");
-  return { success: `${name} added.` };
+  return { success: `${name} added. They must choose a new password at their first sign-in.` };
 }
 
 export type DeleteAgentState = { error?: string; success?: string } | undefined;
@@ -92,8 +101,8 @@ export type DeleteAgentState = { error?: string; success?: string } | undefined;
 export async function deleteAgent(_state: DeleteAgentState, formData: FormData): Promise<DeleteAgentState> {
   const session = await requireRole("ADMIN");
 
-  const agentId = formData.get("agentId") as string | null;
-  if (!agentId) return { error: "Missing agent." };
+  const agentId = formData.get("agentId");
+  if (!isValidId(agentId)) return { error: "Missing agent." };
 
   const agent = await prisma.user.findUnique({ where: { id: agentId } });
   if (!agent || agent.role !== "AGENT") return { error: "Agent not found." };

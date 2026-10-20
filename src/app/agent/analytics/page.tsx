@@ -1,4 +1,4 @@
-import { auth } from "@/auth";
+import { requireSession } from "@/lib/dal";
 import { prisma } from "@/lib/prisma";
 
 function formatMoney(value: number) {
@@ -6,8 +6,8 @@ function formatMoney(value: number) {
 }
 
 export default async function MyAnalyticsPage() {
-  const session = await auth();
-  const agentId = session!.user.id;
+  const session = await requireSession();
+  const agentId = session.user.id;
 
   const [attempted, connected, ordersWithLogs] = await Promise.all([
     prisma.callLog.count({ where: { agentId } }),

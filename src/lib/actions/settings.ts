@@ -4,17 +4,26 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { DEFAULT_SEGMENT_THRESHOLDS } from "@/lib/scoring";
+import { keyField, wholeNumberField } from "@/lib/validation";
 
 export type ActionState = { error?: string; success?: string } | undefined;
 
 export async function updateStatusRule(_state: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireRole("ADMIN");
 
-  const key = formData.get("key") as string;
-  const recontactDaysRaw = formData.get("recontactDays") as string;
-  const recontactDays = recontactDaysRaw === "" ? null : Math.max(0, Number(recontactDaysRaw));
+  const keyResult = keyField(formData.get("key"), "Status");
+  if (!keyResult.ok) return { error: keyResult.error };
+  const key = keyResult.value;
+  // Blank means "no automatic recontact"; otherwise whole days from 0 to 3650.
+  const recontactResult = wholeNumberField(formData.get("recontactDays"), "Recontact days", 0, 3650);
+  if (!recontactResult.ok) return { error: recontactResult.error };
+  const recontactDays = recontactResult.value;
   const isCallingEligible = formData.get("isCallingEligible") === "on";
   const isBlacklist = formData.get("isBlacklist") === "on";
+
+  if (!(await prisma.statusRule.findUnique({ where: { key }, select: { key: true } }))) {
+    return { error: "Unknown status." };
+  }
 
   await prisma.statusRule.update({
     where: { key },
@@ -38,7 +47,9 @@ export async function updateStatusRule(_state: ActionState, formData: FormData):
 export async function updateDailyLeadTarget(_state: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireRole("ADMIN");
 
-  const value = Math.max(1, Number(formData.get("value")));
+  const result = wholeNumberField(formData.get("value"), "Daily lead target", 1, 1000, { required: true });
+  if (!result.ok) return { error: result.error };
+  const value = result.value as number;
 
   await prisma.setting.upsert({
     where: { key: "DAILY_LEAD_TARGET_PER_AGENT" },
@@ -60,19 +71,38 @@ export async function updateDailyLeadTarget(_state: ActionState, formData: FormD
   return { success: "Daily lead target updated." };
 }
 
+// Allowed range per segment threshold (whole numbers).
+const THRESHOLD_LIMITS: Record<keyof typeof DEFAULT_SEGMENT_THRESHOLDS, [number, number]> = {
+  vipMinOrders: [1, 1000],
+  vipMinLifetimeValue: [0, 1_000_000_000],
+  loyalMinOrders: [1, 1000],
+  regularMinOrders: [1, 1000],
+  developingMinOrders: [1, 1000],
+  dormantMinDays: [1, 3650],
+  lostMinDays: [1, 3650],
+  atRiskBufferDays: [0, 365],
+};
+
 export async function updateSegmentThresholds(_state: ActionState, formData: FormData): Promise<ActionState> {
   const session = await requireRole("ADMIN");
 
   const value: Record<string, number> = {};
-  for (const field of Object.keys(DEFAULT_SEGMENT_THRESHOLDS)) {
-    const raw = formData.get(field);
-    if (raw !== null && raw !== "") value[field] = Number(raw);
+  for (const field of Object.keys(DEFAULT_SEGMENT_THRESHOLDS) as (keyof typeof DEFAULT_SEGMENT_THRESHOLDS)[]) {
+    const [min, max] = THRESHOLD_LIMITS[field];
+    const result = wholeNumberField(formData.get(field), field, min, max);
+    if (!result.ok) return { error: result.error };
+    if (result.value !== null) value[field] = result.value;
+  }
+
+  const merged = { ...DEFAULT_SEGMENT_THRESHOLDS, ...value };
+  if (merged.lostMinDays <= merged.dormantMinDays) {
+    return { error: "“Lost” must start later than “Dormant” (lostMinDays must be larger than dormantMinDays)." };
   }
 
   await prisma.setting.upsert({
     where: { key: "SEGMENT_THRESHOLDS" },
-    update: { value: { ...DEFAULT_SEGMENT_THRESHOLDS, ...value } },
-    create: { key: "SEGMENT_THRESHOLDS", value: { ...DEFAULT_SEGMENT_THRESHOLDS, ...value } },
+    update: { value: merged },
+    create: { key: "SEGMENT_THRESHOLDS", value: merged },
   });
 
   await prisma.auditLog.create({

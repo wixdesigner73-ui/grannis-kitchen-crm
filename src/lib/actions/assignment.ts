@@ -5,6 +5,13 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { generateDailyAssignments, categorizeCustomer, type GenerateAssignmentsResult } from "@/lib/assignment";
 import { todayDbDate } from "@/lib/time";
+import { firstFailure, idField, idListField } from "@/lib/validation";
+
+// The agent must exist, be an AGENT and be active: an id from a form is not trusted.
+async function activeAgentExists(agentId: string): Promise<boolean> {
+  const agent = await prisma.user.findUnique({ where: { id: agentId }, select: { role: true, agentStatus: true } });
+  return agent?.role === "AGENT" && agent.agentStatus === "ACTIVE";
+}
 
 export async function runDailyAssignment(): Promise<GenerateAssignmentsResult> {
   const session = await requireRole("ADMIN");
@@ -37,9 +44,12 @@ export type AssignState = { error?: string; success?: string } | undefined;
 export async function assignCustomerToAgent(_state: AssignState, formData: FormData): Promise<AssignState> {
   const session = await requireRole("ADMIN");
 
-  const customerId = formData.get("customerId") as string;
-  const agentId = formData.get("agentId") as string;
-  if (!customerId || !agentId) return { error: "Select an agent." };
+  const customerIdField = idField(formData.get("customerId"), "Customer");
+  const agentIdField = idField(formData.get("agentId"), "Agent");
+  if (firstFailure(customerIdField, agentIdField) || !customerIdField.ok || !agentIdField.ok) return { error: "Select an agent." };
+  const customerId = customerIdField.value;
+  const agentId = agentIdField.value;
+  if (!(await activeAgentExists(agentId))) return { error: "Choose an active agent." };
 
   const customer = await prisma.customer.findUnique({
     where: { id: customerId },
@@ -80,8 +90,10 @@ export async function assignCustomerToAgent(_state: AssignState, formData: FormD
 
 export async function unassignCustomer(_state: AssignState, formData: FormData): Promise<AssignState> {
   const session = await requireRole("ADMIN");
-  const customerId = formData.get("customerId") as string;
-  if (!customerId) return { error: "Missing customer." };
+  const customerIdField = idField(formData.get("customerId"), "Customer");
+  if (!customerIdField.ok) return { error: "Missing customer." };
+  const customerId = customerIdField.value;
+  if (!(await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } }))) return { error: "Customer not found." };
 
   await prisma.$transaction(async (tx) => {
     await tx.dailyAssignment.updateMany({
@@ -104,11 +116,13 @@ export type BulkAssignState = { error?: string; success?: string } | undefined;
 export async function bulkAssignCustomers(_state: BulkAssignState, formData: FormData): Promise<BulkAssignState> {
   const session = await requireRole("ADMIN");
 
-  const agentId = formData.get("agentId") as string;
-  const customerIds = formData.getAll("customerId") as string[];
-  if (!agentId || customerIds.length === 0) {
-    return { error: "Select an agent and at least one customer." };
-  }
+  const agentIdField = idField(formData.get("agentId"), "Agent");
+  if (!agentIdField.ok) return { error: "Select an agent and at least one customer." };
+  const idsField = idListField(formData.getAll("customerId"), "customer", 500);
+  if (!idsField.ok) return { error: idsField.error };
+  const agentId = agentIdField.value;
+  const customerIds = idsField.value;
+  if (!(await activeAgentExists(agentId))) return { error: "Choose an active agent." };
 
   const customers = await prisma.customer.findMany({
     where: { id: { in: customerIds } },

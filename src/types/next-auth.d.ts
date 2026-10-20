@@ -6,11 +6,13 @@ declare module "next-auth" {
     user: {
       id: string;
       role: Role;
+      sessionVersion: number;
     } & DefaultSession["user"];
   }
 
   interface User {
     role: Role;
+    sessionVersion?: number;
   }
 }
 
@@ -19,11 +21,13 @@ declare module "@auth/core/types" {
     user: {
       id: string;
       role: Role;
+      sessionVersion: number;
     } & DefaultSession["user"];
   }
 
   interface User {
     role: Role;
+    sessionVersion?: number;
   }
 }
 
@@ -31,6 +35,8 @@ declare module "next-auth/jwt" {
   interface JWT {
     id: string;
     role: Role;
+    // Session version at sign-in. Missing (older sessions) counts as 0.
+    sv?: number;
   }
 }
 
@@ -38,5 +44,6 @@ declare module "@auth/core/jwt" {
   interface JWT {
     id: string;
     role: Role;
+    sv?: number;
   }
 }

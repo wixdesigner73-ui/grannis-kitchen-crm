@@ -4,28 +4,45 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { PHONE_ISSUE_LABELS, resolvePhoneChange } from "@/lib/phone";
+import { emailField, firstFailure, idField, textField } from "@/lib/validation";
 
 export type UpdateCustomerState = { error?: string; success?: string } | undefined;
 
 export async function updateCustomerDetails(_state: UpdateCustomerState, formData: FormData): Promise<UpdateCustomerState> {
   const session = await requireRole("AGENT", "ADMIN");
 
-  const customerId = formData.get("customerId") as string | null;
-  const name = (formData.get("name") as string | null)?.trim();
-  const phoneRaw = (formData.get("phone") as string | null)?.trim();
-  const email = (formData.get("email") as string | null)?.trim() || null;
-  const address = (formData.get("address") as string | null)?.trim() || null;
-  const city = (formData.get("city") as string | null)?.trim() || null;
+  const customerIdField = idField(formData.get("customerId"), "Customer");
+  const nameField = textField(formData.get("name"), "Name", { max: 200, required: true });
+  const phoneField = textField(formData.get("phone"), "Phone", { max: 40, required: true });
+  const emailText = textField(formData.get("email"), "Email", { max: 254 });
+  const addressField = textField(formData.get("address"), "Address", { max: 500 });
+  const cityField = textField(formData.get("city"), "City", { max: 100 });
 
-  if (!customerId) return { error: "Missing customer." };
-  if (!name) return { error: "Name is required." };
-  if (!phoneRaw) return { error: "Phone is required." };
+  if (!customerIdField.ok) return { error: "Missing customer." };
+  const invalid = firstFailure(nameField, phoneField, emailText, addressField, cityField);
+  if (invalid || !nameField.ok || !phoneField.ok || !emailText.ok || !addressField.ok || !cityField.ok) {
+    return { error: invalid ?? "Check the customer details." };
+  }
+  const customerId = customerIdField.value;
+  const name = nameField.value as string;
+  const phoneRaw = phoneField.value as string;
+  const address = addressField.value;
+  const city = cityField.value;
 
   const before = await prisma.customer.findUnique({
     where: { id: customerId },
     select: { name: true, phone: true, phoneE164: true, phoneStatus: true, email: true, address: true, city: true },
   });
   if (!before) return { error: "Customer not found." };
+
+  // An unchanged email is kept as it is (old data may not be a perfect address);
+  // a new or changed one must be a valid email.
+  let email = emailText.value;
+  if (email !== null && email !== before.email) {
+    const checked = emailField(email, "Email");
+    if (!checked.ok) return { error: checked.error };
+    email = checked.value;
+  }
 
   // An unchanged phone is left exactly as stored (even an old landline-style
   // number), so editing only the address never fails because of the phone.

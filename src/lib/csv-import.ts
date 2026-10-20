@@ -46,7 +46,21 @@ export type CsvRow = {
 };
 export type InvalidRow = { row: number; reason: string };
 
-export function parseCustomerCsv(text: string): { valid: CsvRow[]; invalid: InvalidRow[]; duplicatesInFile: number } {
+// Limits for one customer CSV upload (T3). The server-action body limit in
+// next.config.ts is set a little above CSV_MAX_FILE_BYTES so a file of exactly
+// this size is not refused before it reaches the check.
+export const CSV_MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const CSV_MAX_ROWS = 20_000;
+
+export type ParsedCustomerCsv = {
+  valid: CsvRow[];
+  invalid: InvalidRow[];
+  duplicatesInFile: number;
+  // Set (and nothing else filled in) when the file has more rows than allowed.
+  tooManyRows?: boolean;
+};
+
+export function parseCustomerCsv(text: string, options: { maxRows?: number } = {}): ParsedCustomerCsv {
   const records: Record<string, string>[] = parse(text, {
     columns: true,
     skip_empty_lines: true,
@@ -54,6 +68,9 @@ export function parseCustomerCsv(text: string): { valid: CsvRow[]; invalid: Inva
     bom: true,
   });
 
+  if (options.maxRows !== undefined && records.length > options.maxRows) {
+    return { valid: [], invalid: [], duplicatesInFile: 0, tooManyRows: true };
+  }
   if (records.length === 0) {
     return { valid: [], invalid: [], duplicatesInFile: 0 };
   }

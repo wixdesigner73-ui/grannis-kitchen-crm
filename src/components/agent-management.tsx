@@ -2,6 +2,7 @@
 
 import { useActionState, useId, useState } from "react";
 import { createAgent, deleteAgent } from "@/lib/actions/agents";
+import { resetUserPassword } from "@/lib/actions/account";
 
 export function AddAgentForm() {
   const [state, action, pending] = useActionState(createAgent, undefined);
@@ -41,7 +42,7 @@ export function AddAgentForm() {
           name="password"
           type="password"
           required
-          minLength={8}
+          minLength={10}
           className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-500 focus:outline-2 focus:outline-offset-1 focus:outline-slate-500 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:focus:border-slate-400 dark:focus:outline-slate-400"
         />
       </div>
@@ -56,6 +57,47 @@ export function AddAgentForm() {
       </div>
       {state?.error && <p className="text-sm text-red-600 dark:text-red-400 sm:col-span-4">{state.error}</p>}
       {state?.success && <p className="text-sm text-green-600 dark:text-green-400 sm:col-span-4">{state.success}</p>}
+    </form>
+  );
+}
+
+// The Owner sets a temporary password for a user; they must change it at the next sign-in.
+export function ResetPasswordButton({ userId, userName }: { userId: string; userName: string }) {
+  const [state, action, pending] = useActionState(resetUserPassword, undefined);
+  const [open, setOpen] = useState(false);
+  const formId = useId();
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-xs text-slate-600 hover:underline dark:text-slate-300">
+        Reset password
+      </button>
+    );
+  }
+
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="userId" value={userId} />
+      <label htmlFor={`${formId}-temp`} className="text-xs text-slate-600 dark:text-slate-300">
+        Temporary password for {userName}
+      </label>
+      <input
+        id={`${formId}-temp`}
+        name="temporaryPassword"
+        type="text"
+        required
+        minLength={10}
+        autoComplete="off"
+        className="w-44 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
+      />
+      <button type="submit" disabled={pending} className="text-xs font-medium text-slate-900 hover:underline dark:text-slate-100">
+        {pending ? "…" : "Set"}
+      </button>
+      <button type="button" onClick={() => setOpen(false)} className="text-xs text-slate-600 hover:underline dark:text-slate-300">
+        Close
+      </button>
+      {state?.error && <span className="text-xs text-red-600 dark:text-red-400">{state.error}</span>}
+      {state?.success && <span className="text-xs text-green-600 dark:text-green-400">{state.success}</span>}
     </form>
   );
 }
