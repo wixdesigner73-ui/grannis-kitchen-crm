@@ -130,6 +130,7 @@ enum DataSource {
   SEED
   CSV
   SHOPIFY
+  ETAPS
 }
 
 // Master customer record (spec section 22). Commerce metrics (totalOrders,
@@ -244,11 +245,179 @@ model Order {
 
   createdAt DateTime @default(now())
 
+  // ---- etaps ledger columns (T6b). All nullable or defaulted, so existing rows stay valid;
+  // nothing reads them until LEDGER_MODE is turned on.
+  invoiceNo         String?       @unique
+  channel           OrderChannel  @default(UNKNOWN)
+  createdByUsername String?
+  orderSourceRaw    String?
+  statusRaw         String?
+  state             OrderState    @default(UNMAPPED)
+  statusUpdatedAt   DateTime?
+  shippedAt         DateTime?
+  deliveredAt       DateTime?
+  cancelReason      String?
+  deliveryCharges   Decimal?      @db.Decimal(12, 2)
+  paymentMethod     String?
+  courier           String?
+  productsText      String?
+  itemsComplete     Boolean       @default(false)
+  isReplacement     Boolean       @default(false)
+  isTest            Boolean       @default(false)
+  isSynthetic       Boolean       @default(false)
+  heldReason        String?
+  firstSeenAt       DateTime?
+  lastSeenAt        DateTime?
+  lastUploadId      String?
+  lastUpload        ReportUpload? @relation(fields: [lastUploadId], references: [id])
+  // A legacy order without an invoice number that was matched to its etaps order: kept, marked, never deleted.
+  supersededById    String?
+  supersededBy      Order?        @relation("OrderSupersede", fields: [supersededById], references: [id])
+  supersedes        Order[]       @relation("OrderSupersede")
+
   items            OrderItem[]
   resultingCallLog CallLog?
 
   @@index([customerId])
   @@index([orderDate])
+  @@index([channel, orderDate])
+  @@index([customerId, orderDate])
+  @@index([state])
+  @@index([createdByUsername])
+  @@index([lastUploadId])
+  @@index([supersededById])
+}
+
+enum OrderChannel {
+  WEBSITE
+  CALL
+  CSR
+  WHATSAPP
+  UNKNOWN
+}
+
+// Normalised from the etaps status word (OrderStatusMap); an unknown word is UNMAPPED.
+enum OrderState {
+  OPEN
+  SHIPPED
+  DELIVERED
+  RETURNED
+  CANCELLED
+  UNMAPPED
+}
+
+enum ReportKind {
+  DAILY
+  WEEKLY
+}
+
+enum UploadStatus {
+  ACCEPTED
+  ACCEPTED_WITH_WARNINGS
+  REJECTED
+}
+
+enum EtapsRole {
+  WEBSITE
+  CALL_AGENT
+  CSR
+  WHATSAPP_OPERATOR
+  OTHER
+  IGNORED
+}
+
+// One row per uploaded etaps file.
+model ReportUpload {
+  id             String       @id @default(cuid())
+  kind           ReportKind
+  status         UploadStatus
+  filename       String
+  sha256         String
+  fileStampAt    DateTime?
+  expectedFrom   DateTime
+  expectedTo     DateTime
+  actualFrom     DateTime?
+  actualTo       DateTime?
+  rowCount       Int
+  createdCount   Int
+  updatedCount   Int
+  unchangedCount Int
+  rejectedRows   Int
+  testRows       Int
+  heldRows       Int
+  warnings       Json
+  mappingVersion String
+  forcedById     String?
+  forcedNote     String?
+  uploadedById   String?
+  uploadedAt     DateTime     @default(now())
+  // The original file, kept 90 days for re-checking, then set to null by a nightly job (T8).
+  raw            Bytes?
+
+  issues ReportRowIssue[]
+  held   HeldOrderRow[]
+  orders Order[]
+
+  @@unique([kind, sha256])
+  @@index([kind, uploadedAt])
+}
+
+model ReportRowIssue {
+  id        String       @id @default(cuid())
+  uploadId  String
+  upload    ReportUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  rowNumber Int
+  invoiceNo String?
+  code      String
+  message   String
+
+  @@index([uploadId])
+}
+
+// Rows that must not become orders yet (unknown source, invalid phone). They wait here for the
+// manager, so nothing is written to Order until the row is resolved.
+model HeldOrderRow {
+  id                String       @id @default(cuid())
+  uploadId          String
+  upload            ReportUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  rowNumber         Int
+  invoiceNo         String?
+  createdByUsername String?
+  phoneRaw          String?
+  reason            String
+  payload           Json
+  createdAt         DateTime     @default(now())
+  resolvedAt        DateTime?
+
+  @@index([uploadId])
+  @@index([invoiceNo])
+  @@index([resolvedAt])
+}
+
+// The "Created By" mapping table, maintained by the manager. username is stored lower-case.
+model EtapsUser {
+  username            String    @id
+  displayName         String
+  userId              String?
+  etapsRole           EtapsRole?
+  firstSeenAt         DateTime  @default(now())
+  firstSeenInUploadId String?
+  mappedById          String?
+  mappedAt            DateTime?
+}
+
+// Status word (lower-case, trimmed) -> order state.
+model OrderStatusMap {
+  rawValue String     @id
+  state    OrderState
+  note     String?
+}
+
+model TestPhone {
+  phoneE164 String   @id
+  note      String?
+  addedById String?
+  addedAt   DateTime @default(now())
 }
 
 model OrderItem {
