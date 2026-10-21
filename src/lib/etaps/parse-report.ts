@@ -1,0 +1,80 @@
+// Puts the T7a checks in order for one report: headers, then rows and dates, then the window.
+// The upload screen (T8) calls this with the grid from read-grid.ts; nothing here writes anywhere.
+
+import { resolveHeaders, type ReportKind, type ReportMapping } from "@/lib/etaps/mapping";
+import { validateRows, type EtapsRow } from "@/lib/etaps/validate-rows";
+import {
+  checkDailyWindow,
+  checkWeeklyWindow,
+  dailyExpectedDay,
+  filenameDate,
+  weeklyExpectedWindow,
+  weeklyWindowEndingOn,
+  type ExpectedWindow,
+  type WindowResult,
+} from "@/lib/etaps/windows";
+import type { EtapsIssue } from "@/lib/etaps/issue";
+import type { Grid } from "@/lib/etaps/read-grid";
+import type { DateKey } from "@/lib/time";
+
+export type ParseStatus = "ACCEPTED" | "ACCEPTED_WITH_WARNINGS" | "REJECTED" | "NEEDS_CONFIRMATION";
+
+export type ParseInput = {
+  grid: Pick<Grid, "headers" | "dataRows">;
+  kind: ReportKind;
+  filename: string;
+  uploadedAt: Date;
+  // What the uploader chose on screen. Daily: the day the file should cover; weekly: the last day of the 30.
+  chosenDay?: DateKey | null;
+  confirmedEmpty?: boolean;
+  mapping?: ReportMapping;
+  maxRows?: number;
+};
+
+export type ParseResult = {
+  status: ParseStatus;
+  rows: EtapsRow[];
+  issues: EtapsIssue[];
+  forceable: boolean; // a manager may override a REJECTED window with a typed date and reason (T8)
+  expectedDay: DateKey | null; // daily
+  expectedWindow: ExpectedWindow | null; // weekly
+  window: WindowResult | null;
+  stats: { rowsRead: number; rowsRejected: number; blankRowsSkipped: number; duplicatesIdentical: number; duplicatesDifferent: number };
+};
+
+export function parseReport(input: ParseInput): ParseResult {
+  const empty = { rowsRead: 0, rowsRejected: 0, blankRowsSkipped: 0, duplicatesIdentical: 0, duplicatesDifferent: 0 };
+  const base = { rows: [], forceable: false, expectedDay: null, expectedWindow: null, window: null, stats: empty };
+
+  const headers = resolveHeaders(input.grid.headers, input.kind, input.mapping);
+  if (!headers.ok) return { ...base, status: "REJECTED", issues: [...headers.errors, ...headers.warnings] };
+
+  const validated = validateRows(input.grid.dataRows, headers.columns, { maxRows: input.maxRows });
+  const issues: EtapsIssue[] = [...headers.warnings, ...validated.issues];
+  const stats = {
+    rowsRead: validated.rowsRead,
+    rowsRejected: validated.rowsRejected,
+    blankRowsSkipped: validated.blankRowsSkipped,
+    duplicatesIdentical: validated.duplicatesIdentical,
+    duplicatesDifferent: validated.duplicatesDifferent,
+  };
+  if (validated.fileRejected) return { ...base, status: "REJECTED", issues, stats };
+
+  const orderDates = validated.rows.map((r) => r.orderDate);
+  const stampDay = filenameDate(input.filename);
+  let window: WindowResult;
+  let expectedDay: DateKey | null = null;
+  let expectedWindow: ExpectedWindow | null = null;
+  if (input.kind === "DAILY") {
+    expectedDay = input.chosenDay ?? dailyExpectedDay(input.uploadedAt);
+    window = checkDailyWindow({ orderDates, expectedDay, stampDay, confirmedEmpty: input.confirmedEmpty });
+  } else {
+    expectedWindow = input.chosenDay ? weeklyWindowEndingOn(input.chosenDay) : weeklyExpectedWindow(input.uploadedAt);
+    window = checkWeeklyWindow({ orderDates, window: expectedWindow, stampDay });
+  }
+  issues.push(...window.issues);
+
+  const hasWarning = issues.some((i) => i.severity === "WARNING");
+  const status: ParseStatus = window.status === "OK" ? (hasWarning ? "ACCEPTED_WITH_WARNINGS" : "ACCEPTED") : window.status;
+  return { status, rows: validated.rows, issues, forceable: window.forceable, expectedDay, expectedWindow, window, stats };
+}
