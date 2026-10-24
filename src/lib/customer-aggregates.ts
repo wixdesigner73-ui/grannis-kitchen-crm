@@ -1,10 +1,21 @@
 import { Prisma } from "@/generated/prisma/client";
+import { recomputeLedgerTotals } from "@/lib/etaps/customer-totals";
+import { isSwitchOn } from "@/lib/settings/store";
 
 // Recomputes a customer's derived commerce metrics from their Order rows.
 // Called after any order is created/edited so totalOrders/lifetimeValue/
 // averageReorderDays etc. never drift from the underlying data (spec §11A:
 // commerce metrics are owned by order history, not edited independently).
+//
+// While LEDGER_MODE is ON the ledger definition is used (countable orders only, 24-hour purchases),
+// the same one the etaps upload writes, so the two never overwrite each other with different numbers.
+// With the switch OFF (the default) the code below runs exactly as it always did.
 export async function recomputeCustomerAggregates(tx: Prisma.TransactionClient, customerId: string) {
+  if (await isSwitchOn("LEDGER_MODE", tx)) {
+    await recomputeLedgerTotals(tx, [customerId]);
+    return;
+  }
+
   const orders = await tx.order.findMany({
     where: { customerId },
     orderBy: { orderDate: "asc" },

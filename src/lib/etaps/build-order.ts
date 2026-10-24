@@ -48,7 +48,7 @@ export type OrderRecord = {
   address: string | null;
 };
 
-export type HeldCode = "INVALID_PHONE" | "UNKNOWN_SOURCE";
+export type HeldCode = "INVALID_PHONE" | "UNKNOWN_SOURCE" | "PHONE_CLASH";
 
 export type BuildResult =
   | { kind: "ORDER"; record: OrderRecord; newUsername: string | null; unmappedStatus: string | null }

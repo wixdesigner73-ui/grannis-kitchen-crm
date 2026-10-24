@@ -78,12 +78,42 @@ function sameRow(a: EtapsRow, b: EtapsRow): boolean {
   return JSON.stringify(ra) === JSON.stringify(rb);
 }
 
+const YIELD_EVERY = 1000;
+
+// The checks are one generator that pauses every 1,000 rows. validateRows runs it straight through
+// (tests, small files); validateRowsAsync hands control back to the server between slices, so a big
+// upload does not freeze the live agent's requests for seconds (measured in T8a-2).
 export function validateRows(
   dataRows: readonly (readonly unknown[])[],
   columns: Partial<Record<FieldKey, number>>,
   options: ValidateOptions = {}
 ): ValidationResult {
-  const maxRows = options.maxRows ?? 50_000;
+  const run = validateGen(dataRows, columns, options);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+  }
+}
+
+export async function validateRowsAsync(
+  dataRows: readonly (readonly unknown[])[],
+  columns: Partial<Record<FieldKey, number>>,
+  options: ValidateOptions = {}
+): Promise<ValidationResult> {
+  const run = validateGen(dataRows, columns, options);
+  for (;;) {
+    const step = run.next();
+    if (step.done) return step.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+function* validateGen(
+  dataRows: readonly (readonly unknown[])[],
+  columns: Partial<Record<FieldKey, number>>,
+  options: ValidateOptions
+): Generator<void, ValidationResult, void> {
+  const maxRows = options.maxRows ?? 20_000;
   const issues: EtapsIssue[] = [];
   const empty: ValidationResult = { rows: [], issues, fileRejected: false, rowsRead: 0, rowsRejected: 0, blankRowsSkipped: 0, duplicatesIdentical: 0, duplicatesDifferent: 0 };
 
@@ -100,11 +130,13 @@ export function validateRows(
   let blank = 0;
   let fileRejected = false;
 
-  dataRows.forEach((row, index) => {
+  for (let index = 0; index < dataRows.length; index++) {
+    if (index > 0 && index % YIELD_EVERY === 0) yield;
+    const row = dataRows[index];
     const rowNumber = index + 2; // header is row 1
     if (row.every(isEmptyCell)) {
       blank++;
-      return;
+      continue;
     }
     rowsRead++;
 
@@ -133,17 +165,17 @@ export function validateRows(
     if (!invoiceNo) {
       rowsRejected++;
       issues.push(issue("ERROR", "MISSING_INVOICE", "No invoice number, so the order cannot be matched.", { rowNumber, field: "invoiceNo" }));
-      return;
+      continue;
     }
     const total = parseAmount(cell(row, "total"));
     if (total === null) {
       rowsRejected++;
       issues.push(issue("ERROR", "INVALID_TOTAL", `"Total amount" value "${text(cell(row, "total")) ?? ""}" is not a valid amount.`, { rowNumber, field: "total" }));
-      return;
+      continue;
     }
     if (orderDate === null) {
       rowsRejected++;
-      return; // the date error is already recorded and the file is refused
+      continue; // the date error is already recorded and the file is refused
     }
 
     let deliveryCharges: number | null = null;
@@ -192,7 +224,7 @@ export function validateRows(
       cancelReason: text(cell(row, "cancelReason")),
       courier: text(cell(row, "courier")),
     });
-  });
+  }
 
   // ---- duplicate invoices inside the file
   const byInvoice = new Map<string, EtapsRow>();

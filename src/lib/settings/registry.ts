@@ -376,13 +376,13 @@ export const SETTINGS = {
   // -- report uploads (requirement 3)
   UPLOAD_MAX_MB: intSetting({
     key: "UPLOAD_MAX_MB", label: "Largest report file", section: "UPLOADS", unit: "MB",
-    description: "Report files bigger than this are rejected.",
-    default: 10, min: 1, max: 50,
+    description: "Report files bigger than this are rejected. The upper limit protects the server's memory.",
+    default: 5, min: 1, max: 10,
   }),
   UPLOAD_MAX_ROWS: intSetting({
     key: "UPLOAD_MAX_ROWS", label: "Most rows in a report", section: "UPLOADS", unit: "rows",
-    description: "Report files with more rows than this are rejected.",
-    default: 50_000, min: 100, max: 500_000,
+    description: "Report files with more rows than this are rejected. The upper limit protects the server's memory.",
+    default: 10_000, min: 100, max: 20_000,
   }),
   UPLOAD_RAW_RETENTION_DAYS: intSetting({
     key: "UPLOAD_RAW_RETENTION_DAYS", label: "Keep uploaded report files for", section: "UPLOADS", unit: "days",

@@ -2,7 +2,7 @@
 // The upload screen (T8) calls this with the grid from read-grid.ts; nothing here writes anywhere.
 
 import { resolveHeaders, type ReportKind, type ReportMapping } from "@/lib/etaps/mapping";
-import { validateRows, type EtapsRow } from "@/lib/etaps/validate-rows";
+import { validateRows, validateRowsAsync, type EtapsRow, type ValidationResult } from "@/lib/etaps/validate-rows";
 import {
   checkDailyWindow,
   checkWeeklyWindow,
@@ -42,15 +42,25 @@ export type ParseResult = {
   stats: { rowsRead: number; rowsRejected: number; blankRowsSkipped: number; duplicatesIdentical: number; duplicatesDifferent: number };
 };
 
+const EMPTY_STATS = { rowsRead: 0, rowsRejected: 0, blankRowsSkipped: 0, duplicatesIdentical: 0, duplicatesDifferent: 0 };
+const BASE = { rows: [], forceable: false, expectedDay: null, expectedWindow: null, window: null, stats: EMPTY_STATS };
+
+// Synchronous (tests and small files) and asynchronous (uploads: yields to the server every 1,000 rows).
 export function parseReport(input: ParseInput): ParseResult {
-  const empty = { rowsRead: 0, rowsRejected: 0, blankRowsSkipped: 0, duplicatesIdentical: 0, duplicatesDifferent: 0 };
-  const base = { rows: [], forceable: false, expectedDay: null, expectedWindow: null, window: null, stats: empty };
-
   const headers = resolveHeaders(input.grid.headers, input.kind, input.mapping);
-  if (!headers.ok) return { ...base, status: "REJECTED", issues: [...headers.errors, ...headers.warnings] };
+  if (!headers.ok) return { ...BASE, status: "REJECTED", issues: [...headers.errors, ...headers.warnings] };
+  return finishParse(input, headers.warnings, validateRows(input.grid.dataRows, headers.columns, { maxRows: input.maxRows }));
+}
 
-  const validated = validateRows(input.grid.dataRows, headers.columns, { maxRows: input.maxRows });
-  const issues: EtapsIssue[] = [...headers.warnings, ...validated.issues];
+export async function parseReportAsync(input: ParseInput): Promise<ParseResult> {
+  const headers = resolveHeaders(input.grid.headers, input.kind, input.mapping);
+  if (!headers.ok) return { ...BASE, status: "REJECTED", issues: [...headers.errors, ...headers.warnings] };
+  return finishParse(input, headers.warnings, await validateRowsAsync(input.grid.dataRows, headers.columns, { maxRows: input.maxRows }));
+}
+
+function finishParse(input: ParseInput, headerWarnings: EtapsIssue[], validated: ValidationResult): ParseResult {
+  const base = BASE;
+  const issues: EtapsIssue[] = [...headerWarnings, ...validated.issues];
   const stats = {
     rowsRead: validated.rowsRead,
     rowsRejected: validated.rowsRejected,

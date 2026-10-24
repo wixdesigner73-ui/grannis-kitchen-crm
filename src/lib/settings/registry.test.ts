@@ -63,12 +63,22 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
     ["BEST_TIME_MIN_CALLS", 4],
     ["EXPLORATION_SHARE", 0.2],
     ["CAPACITY_LARGE_GAP_WEEKS", 4],
-    ["UPLOAD_MAX_MB", 10],
-    ["UPLOAD_MAX_ROWS", 50000],
+    ["UPLOAD_MAX_MB", 5],
+    ["UPLOAD_MAX_ROWS", 10000],
     ["UPLOAD_RAW_RETENTION_DAYS", 90],
     ["DAILY_LEAD_TARGET_PER_AGENT", 130],
   ] as [SettingKey, unknown][])("%s = %j", (key, expected) => {
     expect(SETTINGS[key].default).toEqual(expected);
+  });
+
+  it("the upload caps cannot be raised into a memory crash (measured in T8a-2)", () => {
+    const mb = SETTINGS.UPLOAD_MAX_MB.parse(11);
+    const rows = SETTINGS.UPLOAD_MAX_ROWS.parse(20_001);
+    expect(mb.ok).toBe(false);
+    expect(rows.ok).toBe(false);
+    expect(SETTINGS.UPLOAD_MAX_MB.parse(10).ok).toBe(true);
+    expect(SETTINGS.UPLOAD_MAX_ROWS.parse(20_000).ok).toBe(true);
+    expect(SETTINGS.UPLOAD_MAX_ROWS.parse(99).ok).toBe(false);
   });
 
   it("the website invoice pattern matches website invoices and not hand-punched ones", () => {

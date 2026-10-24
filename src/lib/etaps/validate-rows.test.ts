@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatKarachi } from "@/lib/time";
 import { resolveHeaders } from "@/lib/etaps/mapping";
-import { parseAmount, validateRows } from "@/lib/etaps/validate-rows";
+import { parseAmount, validateRows, validateRowsAsync } from "@/lib/etaps/validate-rows";
 
 // Columns in the order of the real weekly file.
 const HEADERS = ["#Invoice", "Date", "Contact Number", "Customer name", "Total amount", "Order Source", "Created By", "Order Type", "Order Status", "Payment Method", "Products", "Order Shipped At", "Delivery Date", "Status Updated At", "Cancel / Return Reason", "Courier"];
@@ -196,6 +196,21 @@ describe("validateRows: duplicate invoices", () => {
   it("different invoice numbers stay separate orders", () => {
     const r = validateRows([row({ "#Invoice": "2026/11444" }), row({ "#Invoice": "2026/11445" })], columns);
     expect(r.rows).toHaveLength(2);
+  });
+});
+
+describe("validateRowsAsync", () => {
+  it("gives exactly the same result as validateRows, and hands control back while it works", async () => {
+    const many = Array.from({ length: 2600 }, (_, i) => row({ "#Invoice": `2026/${30000 + i}`, ...(i % 700 === 0 ? { "Total amount": "free" } : {}) }));
+    let ticks = 0;
+    const interval = setInterval(() => ticks++, 0);
+    const asyncResult = await validateRowsAsync(many, columns);
+    clearInterval(interval);
+    const syncResult = validateRows(many, columns);
+    expect(asyncResult.rows).toEqual(syncResult.rows);
+    expect(asyncResult.issues).toEqual(syncResult.issues);
+    expect(asyncResult.rowsRejected).toBe(syncResult.rowsRejected);
+    expect(ticks).toBeGreaterThan(0); // other work (timers) ran in between the 1,000-row slices
   });
 });
 

@@ -13,6 +13,7 @@ export type UploadSummary = {
   conflicts: number;
   heldInvalidPhone: number;
   heldUnknownSource: number;
+  heldPhoneClash: number; // the phone's local form belongs to a different customer already
   testRows: number;
   replacements: number; // replacement orders among those created or updated
   staleStatus: number; // incoming statuses that were older than what is stored and were ignored
@@ -48,6 +49,7 @@ export function summariseUpload(input: { built: readonly BuildResult[]; plan: Up
     conflicts: plan.conflicts.length,
     heldInvalidPhone: built.filter((b) => b.kind === "HELD" && b.code === "INVALID_PHONE").length,
     heldUnknownSource: built.filter((b) => b.kind === "HELD" && b.code === "UNKNOWN_SOURCE").length,
+    heldPhoneClash: built.filter((b) => b.kind === "HELD" && b.code === "PHONE_CLASH").length,
     testRows: built.filter((b) => b.kind === "TEST").length,
     replacements,
     staleStatus: plan.staleStatus.length,

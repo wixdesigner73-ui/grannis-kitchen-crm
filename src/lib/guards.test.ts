@@ -151,13 +151,42 @@ describe("route handlers under /api", () => {
     expect(routes.length).toBeGreaterThanOrEqual(7);
   });
 
+  // Thin route files whose handler (with the guard) lives in src/lib.
+  const DELEGATED_ROUTES: Record<string, string> = {
+    "app/api/etaps/preview/route.ts": "handlePreview",
+    "app/api/etaps/upload/route.ts": "handleUpload",
+    "app/api/etaps/clear-old-files/route.ts": "handleClearOldFiles",
+  };
+
   for (const file of routes) {
     const key = rel(file);
     it(`${key} is guarded or listed as public on purpose`, () => {
       if (key in PUBLIC_ROUTES) return;
+      if (key in DELEGATED_ROUTES) {
+        expect(read(file)).toContain(`${DELEGATED_ROUTES[key]}(request)`);
+        return;
+      }
       expect(read(file)).toMatch(/\b(hasPermission|requirePermission|getSession)\(/);
     });
   }
+
+  it("the etaps upload endpoints check origin, permission and the ledger switch before reading the body", () => {
+    const handler = read(path.join(SRC, "lib/etaps/upload-request.ts"));
+    const gate = handler.slice(handler.indexOf("async function gate("), handler.indexOf("type Parsed"));
+    expect(gate).toContain("isSameOriginRequest(request.headers)");
+    expect(gate).toContain('hasPermission("reports.upload")');
+    expect(gate).toContain('isSwitchOn("LEDGER_MODE"');
+    expect(gate.indexOf("isSameOriginRequest")).toBeLessThan(gate.indexOf("hasPermission"));
+    expect(gate.indexOf("hasPermission")).toBeLessThan(gate.indexOf("isSwitchOn"));
+    for (const fn of ["handlePreview", "handleUpload", "handleClearOldFiles"]) {
+      const body = handler.slice(handler.indexOf(`export async function ${fn}(`));
+      expect(body.slice(0, 200), fn).toContain("await gate(request)");
+    }
+  });
+
+  it("the forced wrong-day upload needs the Owner-only permission", () => {
+    expect(read(path.join(SRC, "lib/etaps/upload-request.ts"))).toContain('"reports.forceWindow"');
+  });
 
   it("the Shopify connect and callback routes require the Owner-only permission", () => {
     for (const route of ["app/api/shopify/connect/route.ts", "app/api/shopify/callback/route.ts"]) {

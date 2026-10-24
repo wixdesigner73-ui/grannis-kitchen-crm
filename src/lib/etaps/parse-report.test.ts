@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { instantFromKarachi } from "@/lib/time";
-import { parseReport } from "@/lib/etaps/parse-report";
+import { parseReport, parseReportAsync } from "@/lib/etaps/parse-report";
 
 const DAILY_HEADERS = ["#Invoice", "Date", "Contact Number", "Customer name", "Total amount", "Delivery Charges", "Order Source", "Created By", "Order Status", "Payment Method", "Products", "City", "Shipping Address", "Order Shipped At"];
 const WEEKLY_HEADERS = ["#Invoice", "Date", "Contact Number", "Customer name", "Total amount", "Order Source", "Created By", "Order Type", "Order Status", "Payment Method", "Products", "Order Shipped At", "Delivery Date", "Status Updated At", "Cancel / Return Reason", "Courier"];
@@ -64,6 +64,18 @@ describe("parseReport: daily", () => {
     const withBlank = { headers: DAILY_HEADERS, dataRows: [dailyRow("#1", "10/16/2026 10:00"), dailyRow("#1", "10/16/2026 10:00"), DAILY_HEADERS.map(() => null)] };
     const r = parseReport({ grid: withBlank, kind: "DAILY", filename: "x.xlsx", uploadedAt: uploaded });
     expect(r.stats).toEqual({ rowsRead: 2, rowsRejected: 0, blankRowsSkipped: 1, duplicatesIdentical: 1, duplicatesDifferent: 0 });
+  });
+});
+
+describe("parseReportAsync", () => {
+  it("gives the same answer as parseReport", async () => {
+    const grid = { headers: DAILY_HEADERS, dataRows: [dailyRow("#124500", "10/16/2026 14:35"), dailyRow("2026/11444", "10/16/2026 09:10", "CSR 1")] };
+    const input = { grid, kind: "DAILY" as const, filename: "etaps_daily_2026-10-16.xlsx", uploadedAt: uploaded };
+    expect(await parseReportAsync(input)).toEqual(parseReport(input));
+    const bad = { ...input, grid: { headers: DAILY_HEADERS, dataRows: [dailyRow("#1", "16/10/2026 14:35")] } };
+    expect(await parseReportAsync(bad)).toEqual(parseReport(bad));
+    const noStatus = { ...input, grid: { headers: ["#Invoice"], dataRows: [] } };
+    expect(await parseReportAsync(noStatus)).toEqual(parseReport(noStatus));
   });
 });
 

@@ -96,6 +96,53 @@ describe("readXlsxGrid", () => {
     if (!result.ok) expect(result.errors[0].code).toBe("NO_HEADER");
   });
 
+  it("keeps Excel's row numbers when blank rows are in between", async () => {
+    const data = await xlsx((wb) => {
+      const ws = wb.addWorksheet("S");
+      ws.addRow(["A", "B"]);
+      ws.addRow(["a1", "b1"]);
+      ws.getRow(5).values = ["a4", "b4"]; // rows 3 and 4 are not stored in the file
+      ws.getRow(5).commit?.();
+    });
+    const result = await readXlsxGrid(data);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.grid.dataRows).toEqual([["a1", "b1"], [null, null], [null, null], ["a4", "b4"]]);
+  });
+
+  it("pads short rows to the header width", async () => {
+    const data = await xlsx((wb) => {
+      const ws = wb.addWorksheet("S");
+      ws.addRow(["A", "B", "C"]);
+      ws.addRow(["only"]);
+    });
+    const result = await readXlsxGrid(data);
+    expect(result.ok && result.grid.dataRows[0]).toEqual(["only", null, null]);
+  });
+
+  it("stops reading as soon as the row cap is passed", async () => {
+    const data = await xlsx((wb) => {
+      const ws = wb.addWorksheet("S");
+      ws.addRow(["A"]);
+      for (let i = 0; i < 2000; i++) ws.addRow([i]);
+    });
+    const result = await readXlsxGrid(data, { maxRows: 1500 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors[0].code).toBe("TOO_MANY_ROWS");
+    expect((await readXlsxGrid(data, { maxRows: 2000 })).ok).toBe(true);
+  });
+
+  it("refuses a file that would unpack to more than the limit", async () => {
+    const data = await xlsx((wb) => {
+      const ws = wb.addWorksheet("S");
+      ws.addRow(["A"]);
+      for (let i = 0; i < 500; i++) ws.addRow(["x".repeat(100)]);
+    });
+    const result = await readXlsxGrid(data, { maxUncompressedBytes: 5_000 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors[0].code).toBe("ZIP_TOO_LARGE");
+  });
+
   it("refuses a file that is too large", async () => {
     const data = await xlsx((wb) => {
       wb.addWorksheet("S").addRow(["A"]);
