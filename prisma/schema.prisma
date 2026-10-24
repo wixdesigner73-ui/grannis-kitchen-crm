@@ -182,6 +182,11 @@ model Customer {
   attemptCount        Int       @default(0)
   deliverySuccessRate Decimal?  @db.Decimal(5, 2)
 
+  // Written by the etaps ledger (T8) when LEDGER_MODE is ON; null / false until then.
+  lastOrderAnyDate DateTime?
+  lastOrderState   OrderState?
+  hasOpenOrder     Boolean     @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -353,6 +358,12 @@ model ReportUpload {
   uploadedAt     DateTime     @default(now())
   // The original file, kept 90 days for re-checking, then set to null by a nightly job (T8).
   raw            Bytes?
+  // T8: the summary shown in the preview (counts, new usernames, changed totals with old and new
+  // value, legacy-order matches), the day the uploader chose, and the "Created By is missing" tick.
+  summary               Json?
+  chosenDay             String?
+  createdByConfirmedById String?
+  createdByConfirmedAt   DateTime?
 
   issues ReportRowIssue[]
   held   HeldOrderRow[]

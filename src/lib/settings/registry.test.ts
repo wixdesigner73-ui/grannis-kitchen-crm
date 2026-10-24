@@ -65,6 +65,7 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
     ["CAPACITY_LARGE_GAP_WEEKS", 4],
     ["UPLOAD_MAX_MB", 10],
     ["UPLOAD_MAX_ROWS", 50000],
+    ["UPLOAD_RAW_RETENTION_DAYS", 90],
     ["DAILY_LEAD_TARGET_PER_AGENT", 130],
   ] as [SettingKey, unknown][])("%s = %j", (key, expected) => {
     expect(SETTINGS[key].default).toEqual(expected);

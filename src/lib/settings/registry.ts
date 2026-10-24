@@ -384,6 +384,11 @@ export const SETTINGS = {
     description: "Report files with more rows than this are rejected.",
     default: 50_000, min: 100, max: 500_000,
   }),
+  UPLOAD_RAW_RETENTION_DAYS: intSetting({
+    key: "UPLOAD_RAW_RETENTION_DAYS", label: "Keep uploaded report files for", section: "UPLOADS", unit: "days",
+    description: "The original report file is kept this long for re-checking, then only the stored copy is removed. The summary, issues and orders stay.",
+    default: 90, min: 7, max: 365,
+  }),
 
   // -- OWNER ONLY: costs (requirements 5.4, 6A). Not entered yet = empty.
   GROSS_MARGIN_PCT: optionalDecimalSetting({

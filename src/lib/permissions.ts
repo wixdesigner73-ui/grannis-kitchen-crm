@@ -100,6 +100,7 @@ export const PERMISSIONS = {
   "costSettings.view": [O],
   "costSettings.edit": [O],
   "switches.manage": [O], // the switches that turn the new behaviour on, one at a time (docs/PLAN.md 13.6)
+  "reports.forceWindow": [O], // accept a report whose days are not the expected ones, with a written reason (T8)
   "capacity.costBenefit": [O],
   "shopify.manage": [O],
   "emailIntake.manage": [O],
