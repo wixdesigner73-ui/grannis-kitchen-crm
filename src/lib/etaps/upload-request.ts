@@ -7,7 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { hasPermission } from "@/lib/dal";
 import { applyUpload } from "@/lib/etaps/apply-upload";
 import { clearOldStoredFiles } from "@/lib/etaps/retention";
-import { prepareUpload, type PrepareOutcome, type UploadInput } from "@/lib/etaps/prepare-upload";
+import { prepareUpload, type PrepareOutcome, type PreparedReady, type UploadInput } from "@/lib/etaps/prepare-upload";
 import { can } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { isValidDateKey } from "@/lib/time";
@@ -70,6 +70,12 @@ async function readForm(request: Request, g: Extract<Gate, { ok: true }>): Promi
   return { ok: true, input, planHash };
 }
 
+// What the manager needs to recognise an older order: who, when, how much.
+function legacyView(outcome: PreparedReady, legacyOrderId: string) {
+  const info = outcome.legacyInfoById.get(legacyOrderId);
+  return info ? { customerName: info.name, phone: info.phone, total: info.total, orderDate: info.orderDate } : {};
+}
+
 function previewBody(outcome: PrepareOutcome) {
   if (outcome.status === "ALREADY_LOADED") {
     return { status: outcome.status, uploadId: outcome.uploadId, uploadedAt: outcome.uploadedAt, message: "This exact file was already loaded. Nothing will change." };
@@ -97,8 +103,8 @@ function previewBody(outcome: PrepareOutcome) {
     adoption: {
       adopt: outcome.adoption.adopt.length,
       supersede: outcome.adoption.supersede.length,
-      ambiguous: outcome.adoption.ambiguous.slice(0, 100),
-      unmatched: outcome.adoption.unmatched.slice(0, 100),
+      ambiguous: outcome.adoption.ambiguous.slice(0, 100).map((a) => ({ ...a, ...legacyView(outcome, a.legacyOrderId) })),
+      unmatched: outcome.adoption.unmatched.slice(0, 100).map((a) => ({ ...a, ...legacyView(outcome, a.legacyOrderId) })),
       ambiguousCount: outcome.adoption.ambiguous.length,
       unmatchedCount: outcome.adoption.unmatched.length,
     },

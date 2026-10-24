@@ -41,25 +41,30 @@ const LINKS: Record<EffectiveRole, { href: string; label: string }[]> = {
   WHATSAPP_OPERATOR: WHATSAPP_LINKS,
 };
 
+// The etaps uploads screen exists only while the ledger switch is ON (src/app/admin/layout.tsx passes that in).
+const UPLOADS_LINK = { href: "/admin/uploads", label: "Uploads" };
+
 export function AppShell({
   role,
   name,
+  showUploads = false,
   children,
 }: {
   role: Role;
   name: string;
+  showUploads?: boolean;
   children: React.ReactNode;
 }) {
   const effective = effectiveRole(role);
-  const links = LINKS[effective];
+  const links = showUploads && (effective === "OWNER" || effective === "MANAGER") ? [...LINKS[effective], UPLOADS_LINK] : LINKS[effective];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
       <header className="border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-y-3 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
             <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">Grannis Kitchen CRM</span>
-            <nav className="flex gap-4">
+            <nav className="flex flex-wrap gap-x-4 gap-y-1">
               {links.map((link) => (
                 <Link
                   key={link.href}
@@ -71,7 +76,7 @@ export function AppShell({
               ))}
             </nav>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <ThemeToggle />
             <span className="text-sm text-slate-600 dark:text-slate-300">
               {name} · {ROLE_LABELS[effective]}

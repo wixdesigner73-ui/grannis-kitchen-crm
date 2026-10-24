@@ -111,6 +111,8 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/page.tsx": "admin.area",
       "app/admin/users/page.tsx": "users.view",
       "app/admin/business-settings/page.tsx": "settings.rules",
+      "app/admin/uploads/page.tsx": "reports.upload",
+      "app/admin/uploads/[id]/page.tsx": "reports.history",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
@@ -120,6 +122,14 @@ describe("every admin page and area layout checks the permission", () => {
     for (const file of ownerOnlyPages) {
       expect(read(file), rel(file)).toMatch(/requirePermission\("(legacyAdmin\.area|shopify\.manage)"\)/);
     }
+  });
+
+  it("the uploads screens exist only while the ledger switch is ON", () => {
+    for (const page of ["app/admin/uploads/page.tsx", "app/admin/uploads/[id]/page.tsx"]) {
+      expect(read(path.join(SRC, page)), page).toContain('isSwitchOn("LEDGER_MODE"');
+      expect(read(path.join(SRC, page)), page).toContain("notFound()");
+    }
+    expect(read(path.join(SRC, "app/admin/layout.tsx"))).toContain('isSwitchOn("LEDGER_MODE"');
   });
 
   it("the layouts of the protected areas call a guard", () => {

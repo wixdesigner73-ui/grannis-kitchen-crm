@@ -67,6 +67,7 @@ export type PreparedReady = {
   planHash: string;
   customerIdsByPhone: Map<string, string>; // existing customers of the touched phones
   legacyPhoneById: Map<string, string>; // legacy order id -> its customer's phone (for the totals of superseded orders)
+  legacyInfoById: Map<string, { phone: string; name: string; total: number; orderDate: Date }>; // to show ambiguous/unmatched orders to the manager
   newCustomerPhones: string[];
   existingByInvoice: Map<string, ExistingOrder>; // stored etaps orders AND adopted legacy orders (as virtual existing)
 };
@@ -201,6 +202,7 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
   }
   const customerIdsByPhone = new Map(customers.map((c) => [c.phoneE164!, c.id]));
   const phoneById = new Map(customers.map((c) => [c.id, c.phoneE164!]));
+  const nameByPhone = new Map(customers.map((c) => [c.phoneE164!, c.name]));
   const rowsByCustomer = await loadOrderRowsByCustomer(db, customers.map((c) => c.id));
 
   // ---- legacy orders (no invoice number) that may match an incoming row
@@ -271,6 +273,8 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
 
   return {
     status: "READY", sha256, kind: input.kind, filename: input.filename, parse, issues, built, plan, adoption, summary, impact, requires, forced,
-    chosenDay: input.chosenDay, planHash, customerIdsByPhone, legacyPhoneById: new Map([...legacyRows].map(([id, l]) => [id, l.phone])), newCustomerPhones, existingByInvoice: new Map(allExisting.map((e) => [e.invoiceNo, e])),
+    chosenDay: input.chosenDay, planHash, customerIdsByPhone, legacyPhoneById: new Map([...legacyRows].map(([id, l]) => [id, l.phone])),
+    legacyInfoById: new Map([...legacyRows].map(([id, l]) => [id, { phone: l.phone, name: nameByPhone.get(l.phone) ?? "", total: l.total, orderDate: l.orderDate }])),
+    newCustomerPhones, existingByInvoice: new Map(allExisting.map((e) => [e.invoiceNo, e])),
   };
 }
