@@ -37,12 +37,12 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 type Tx = Prisma.TransactionClient;
 
-const newId = () => "c" + randomUUID().replace(/-/g, "");
+export const newId = () => "c" + randomUUID().replace(/-/g, "");
 const INSERT_BATCH = 1000;
 
 // Inserts are one statement per 1,000 rows (unnest of parallel arrays). Measured on 20,000 orders, Prisma's
 // createMany took 23 s and a lot of memory; this takes a fraction of both.
-async function bulkInsertCustomers(tx: Tx, customers: { id: string; name: string; phone: string; phoneE164: string; city: string | null; address: string | null }[], now: Date) {
+export async function bulkInsertCustomers(tx: Tx, customers: { id: string; name: string; phone: string; phoneE164: string; city: string | null; address: string | null }[], now: Date) {
   const nowText = now.toISOString();
   for (const batch of chunksOf(customers, INSERT_BATCH)) {
     await tx.$executeRaw`
@@ -59,7 +59,7 @@ async function bulkInsertCustomers(tx: Tx, customers: { id: string; name: string
   }
 }
 
-async function bulkInsertOrders(tx: Tx, rows: { r: OrderRecord; customerId: string }[], uploadId: string, now: Date) {
+export async function bulkInsertOrders(tx: Tx, rows: { r: OrderRecord; customerId: string }[], uploadId: string, now: Date) {
   const nowText = now.toISOString();
   for (const batch of chunksOf(rows, INSERT_BATCH)) {
     const f = <T>(pick: (r: OrderRecord) => T) => batch.map((b) => pick(b.r));

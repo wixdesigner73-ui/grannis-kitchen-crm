@@ -113,6 +113,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/business-settings/page.tsx": "settings.rules",
       "app/admin/uploads/page.tsx": "reports.upload",
       "app/admin/uploads/[id]/page.tsx": "reports.history",
+      "app/admin/uploads/held/page.tsx": "etapsUsers.map",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
@@ -125,11 +126,21 @@ describe("every admin page and area layout checks the permission", () => {
   });
 
   it("the uploads screens exist only while the ledger switch is ON", () => {
-    for (const page of ["app/admin/uploads/page.tsx", "app/admin/uploads/[id]/page.tsx"]) {
+    for (const page of ["app/admin/uploads/page.tsx", "app/admin/uploads/[id]/page.tsx", "app/admin/uploads/held/page.tsx"]) {
       expect(read(path.join(SRC, page)), page).toContain('isSwitchOn("LEDGER_MODE"');
       expect(read(path.join(SRC, page)), page).toContain("notFound()");
     }
     expect(read(path.join(SRC, "app/admin/layout.tsx"))).toContain('isSwitchOn("LEDGER_MODE"');
+  });
+
+  it("the held-order actions check the permission AND the ledger switch on the server", () => {
+    const actions = read(path.join(SRC, "lib/actions/etaps-held.ts"));
+    for (const [fn, permission] of [["mapEtapsUser", "etapsUsers.map"], ["mapStatusWordAction", "mappings.manage"], ["fixHeldPhone", "customers.fixPhones"], ["ignoreHeldRow", "mappings.manage"]]) {
+      const body = actions.slice(actions.indexOf(`export async function ${fn}(`));
+      const head = body.slice(0, 400);
+      expect(head, fn).toContain(`requirePermission("${permission}")`);
+      expect(head, fn).toContain('isSwitchOn("LEDGER_MODE"');
+    }
   });
 
   it("the layouts of the protected areas call a guard", () => {
