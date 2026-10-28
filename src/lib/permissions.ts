@@ -75,6 +75,7 @@ export const PERMISSIONS = {
   "stoplist.addViaDisposition": [A],
   "stoplist.addWhatsappStop": [W],
   "stoplist.view": [O, M],
+  "stoplist.add": [O, M], // an agent adds only through a disposition; the WhatsApp operator only a STOP reply
   "stoplist.clear": [O, M],
   "stoplist.download": [O, M],
 

@@ -4,6 +4,7 @@ import type { PrismaClient } from "../src/generated/prisma/client";
 import type { ProductModel, UserModel } from "../src/generated/prisma/models";
 import { statusRules } from "./seed";
 import { normalizePhone } from "../src/lib/phone";
+import { assertNoStopListHistory } from "../src/lib/stop-list-guard";
 
 // The seeded numbers are valid local-format mobiles; give them their E.164 identity too.
 function localToE164(local: string): string | null {
@@ -161,6 +162,7 @@ export async function seedDummyData(prisma: PrismaClient) {
   console.log(`Seeded ${agents.length} agents (password: AgentPass123!).`);
 
   // --- Customers + orders + order items (deterministic delete + recreate) ---
+  await assertNoStopListHistory(prisma, "seed"); // never delete sample customers that have Stop list history; stops before anything is removed
   await prisma.campaignMember.deleteMany({ where: { customer: { source: "SEED" } } });
   await prisma.dailyAssignment.deleteMany({ where: { customer: { source: "SEED" } } });
   await prisma.callback.deleteMany({ where: { customer: { source: "SEED" } } });

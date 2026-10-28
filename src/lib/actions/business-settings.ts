@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/dal";
-import { getSettings, setSetting } from "@/lib/settings/store";
+import { getSettings, isSwitchOn, setSetting } from "@/lib/settings/store";
 import {
   SECTION_ORDER,
   SETTINGS,
@@ -51,6 +51,13 @@ export async function saveBusinessSettings(_state: BusinessSettingsState, formDa
     const parsed = SETTINGS[key].parse(raw);
     if (!parsed.ok) return { error: parsed.error };
     submitted.set(key, { raw, value: parsed.value });
+  }
+
+  // The rules switch is turned ON only from the Disposition rules screen: turning it on also runs a one-time, audited
+  // step (two new rules, a Stop list entry for every blacklisted customer) that the Owner must see first. Turning it
+  // OFF is allowed here and removes nothing.
+  if (submitted.get("RULES_MODE")?.value === true && !(await isSwitchOn("RULES_MODE", prisma))) {
+    return { error: "Turn the new rules on from the Disposition rules screen, where you see what it will change first. Nothing was saved." };
   }
 
   // The rule that involves two settings, using the saved value for one not in this form.

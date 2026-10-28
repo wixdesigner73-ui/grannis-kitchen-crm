@@ -5,7 +5,8 @@ import { recordCallOutcome } from "@/lib/actions/calls";
 import { NEW_PRODUCT_SENTINEL } from "@/lib/constants";
 import { ProductCombobox, type ProductOption } from "@/components/product-combobox";
 
-type StatusOption = { key: string; label: string };
+// The flags come from the disposition rules and are only set while RULES_MODE is ON (src/components/customer-profile-view.tsx).
+type StatusOption = { key: string; label: string; noteRequired?: boolean; reasonRequired?: boolean; callbackRequired?: boolean; stopsCustomer?: boolean };
 
 type OrderRow = { productId: string; quantity: number; newName: string; newPrice: string };
 
@@ -58,6 +59,7 @@ export function CallLogForm({
   }, [state]);
 
   const isOrdered = outcomeKey === "ORDERED";
+  const selected = statuses.find((s) => s.key === outcomeKey);
 
   return (
     <form
@@ -86,15 +88,58 @@ export function CallLogForm({
         </select>
       </div>
 
+      {selected?.reasonRequired && (
+        <div>
+          <label htmlFor={`${formId}-reason`} className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            Reason (required)
+          </label>
+          <select
+            id={`${formId}-reason`}
+            name="reasonCode"
+            required
+            defaultValue=""
+            className="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-2 text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100"
+          >
+            <option value="" disabled>
+              Choose a reason
+            </option>
+            <option value="price">Price</option>
+            <option value="taste">Taste</option>
+            <option value="health">Health</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+      )}
+
+      {selected?.stopsCustomer && (
+        <p className="rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950 p-2 text-xs text-red-700 dark:text-red-300">
+          This customer goes to the Stop list: no calls and no WhatsApp. Only a manager can take them off.
+        </p>
+      )}
+
       {outcomeKey === "FOLLOW_UP" && (
         <div>
           <label htmlFor={followUpId} className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-            Follow up on (optional — leave blank to use the default interval from Settings)
+            {selected?.callbackRequired ? "Call back on (required)" : "Follow up on (optional — leave blank to use the default interval from Settings)"}
           </label>
+          {selected?.callbackRequired && (
+            <select
+              name="preferredCallTime"
+              defaultValue=""
+              aria-label="Preferred time to call"
+              className="mb-2 mt-1 w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-2 text-sm bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="">No preferred time of day</option>
+              <option value="morning">Prefers the morning</option>
+              <option value="afternoon">Prefers the afternoon</option>
+              <option value="evening">Prefers the evening</option>
+            </select>
+          )}
           <input
             id={followUpId}
             type="datetime-local"
             name="followUpAt"
+            required={!!selected?.callbackRequired}
             min={nowLocalValue}
             className="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-2 text-sm focus:border-slate-500 dark:focus:border-slate-400 focus:outline-2 focus:outline-offset-1 focus:outline-slate-500 dark:focus:outline-slate-400 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100"
           />
@@ -106,11 +151,12 @@ export function CallLogForm({
 
       <div>
         <label htmlFor={notesId} className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-          Notes
+          Notes{selected?.noteRequired ? " (required)" : ""}
         </label>
         <textarea
           id={notesId}
           name="notes"
+          required={!!selected?.noteRequired}
           rows={2}
           className="mt-1 w-full rounded-md border border-slate-300 dark:border-slate-600 px-3 py-2 text-sm focus:border-slate-500 dark:focus:border-slate-400 focus:outline-2 focus:outline-offset-1 focus:outline-slate-500 dark:focus:outline-slate-400 bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />

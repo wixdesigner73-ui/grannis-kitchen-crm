@@ -14,6 +14,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { normalizePhone } from "../src/lib/csv-import";
 import { computeSegment, computePriorityScore, DEFAULT_SEGMENT_THRESHOLDS } from "../src/lib/scoring";
 import { assertSafeDatabaseUrl } from "../src/lib/db-guard";
+import { assertNoStopListHistory } from "../src/lib/stop-list-guard";
 
 // This script DELETES every customer, order, call and agent before importing.
 // It must only ever run against a database on this computer.
@@ -369,6 +370,7 @@ async function insertChunked<T>(label: string, rows: T[], chunkSize: number, ins
 
 async function wipeDummyData() {
   console.log("Wiping dummy data...");
+  await assertNoStopListHistory(prisma, "all"); // never delete customers with Stop list history; stops before anything is removed
 
   const dummyAgents = await prisma.user.findMany({ where: { role: "AGENT" }, select: { id: true } });
   const dummyAgentIds = dummyAgents.map((a) => a.id);

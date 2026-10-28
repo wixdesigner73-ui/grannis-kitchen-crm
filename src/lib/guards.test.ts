@@ -114,6 +114,8 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/uploads/page.tsx": "reports.upload",
       "app/admin/uploads/[id]/page.tsx": "reports.history",
       "app/admin/uploads/held/page.tsx": "etapsUsers.map",
+      "app/admin/disposition-rules/page.tsx": "settings.rules",
+      "app/admin/stop-list/page.tsx": "stoplist.view",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
@@ -141,6 +143,28 @@ describe("every admin page and area layout checks the permission", () => {
       expect(head, fn).toContain(`requirePermission("${permission}")`);
       expect(head, fn).toContain('isSwitchOn("LEDGER_MODE"');
     }
+  });
+
+  it("the Stop list screen and its download exist only while RULES_MODE is ON, and every Stop list action checks the permission and the switch", () => {
+    expect(read(path.join(SRC, "app/admin/stop-list/page.tsx"))).toMatch(/isSwitchOn\("RULES_MODE"[\s\S]*notFound\(\)/);
+    const download = read(path.join(SRC, "app/api/stop-list/download/route.ts"));
+    expect(download).toContain('hasPermission("stoplist.download")');
+    expect(download).toContain('isSwitchOn("RULES_MODE"');
+    expect(download).toContain('STOPLIST_DOWNLOADED');
+    const actions = read(path.join(SRC, "lib/actions/stop-list.ts"));
+    for (const [fn, permission] of [["addStopListEntryAction", "stoplist.add"], ["clearStopListEntryAction", "stoplist.clear"], ["fixWrongNumberAction", "customers.fixPhones"]]) {
+      const head = actions.slice(actions.indexOf(`export async function ${fn}(`)).slice(0, 300);
+      expect(head, fn).toContain(`requirePermission("${permission}")`);
+      expect(head, fn).toContain('isSwitchOn("RULES_MODE"');
+    }
+  });
+
+  it("the rule actions check the permission; only the Owner turns the rules on; the business settings screen cannot turn them on", () => {
+    const actions = read(path.join(SRC, "lib/actions/disposition-rules.ts"));
+    for (const [fn, permission] of [["saveDispositionRule", "settings.rules"], ["applyAgreedDefaultsAction", "settings.rules"], ["turnOnRulesAction", "switches.manage"]]) {
+      expect(actions.slice(actions.indexOf(`export async function ${fn}(`)).slice(0, 300), fn).toContain(`requirePermission("${permission}")`);
+    }
+    expect(read(path.join(SRC, "lib/actions/business-settings.ts"))).toContain('submitted.get("RULES_MODE")?.value === true');
   });
 
   it("the layouts of the protected areas call a guard", () => {

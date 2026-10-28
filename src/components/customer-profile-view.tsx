@@ -4,6 +4,7 @@ import { CallLogForm } from "@/components/call-log-form";
 import { NoteForm } from "@/components/note-form";
 import { EditCustomerForm } from "@/components/edit-customer-form";
 import { computeRecommendation, type PurchaseHistory } from "@/lib/recommendations";
+import { isSwitchOn } from "@/lib/settings/store";
 
 function formatMoney(value: unknown) {
   return `Rs. ${Number(value).toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
@@ -26,6 +27,7 @@ function formatDateTime(value: Date | null) {
 }
 
 export async function CustomerProfileView({ customerId }: { customerId: string }) {
+  const rulesOn = await isSwitchOn("RULES_MODE", prisma);
   const [customer, statusRules, products] = await Promise.all([
     prisma.customer.findUnique({
       where: { id: customerId },
@@ -109,7 +111,11 @@ export async function CustomerProfileView({ customerId }: { customerId: string }
           ) : (
             <CallLogForm
               customerId={customer.id}
-              statuses={statusRules.map((r) => ({ key: r.key, label: r.label }))}
+              statuses={statusRules.map((r) =>
+                rulesOn
+                  ? { key: r.key, label: r.label, noteRequired: r.noteRequired, reasonRequired: r.reasonRequired, callbackRequired: r.callbackRequired, stopsCustomer: r.stopReason !== null }
+                  : { key: r.key, label: r.label }
+              )}
               products={products.map((p) => ({ id: p.id, name: p.name, price: Number(p.price) }))}
             />
           )}

@@ -4,6 +4,11 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { computeNextContactDate } from "@/lib/calling";
+import { writeAudit } from "@/lib/audit";
+import { addToStopList, ruleFromRow } from "@/lib/rules/db";
+import { applyDisposition, type DispositionEffect } from "@/lib/rules/apply-disposition";
+import { getSetting, isSwitchOn } from "@/lib/settings/store";
+import { dateKeyToDbDate } from "@/lib/time";
 import { recomputeCustomerAggregates } from "@/lib/customer-aggregates";
 import { recomputeCustomerScore } from "@/lib/customer-scoring";
 import { NEW_PRODUCT_SENTINEL } from "@/lib/constants";
@@ -24,6 +29,8 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
   const notesField = textField(formData.get("notes"), "Notes", { max: 2000 });
   const durationField = wholeNumberField(formData.get("callDurationSeconds"), "Call duration (seconds)", 0, 86_400);
   const followUpField = futureDateTimeField(formData.get("followUpAt"), "Follow-up time");
+  const reasonField = textField(formData.get("reasonCode"), "Reason", { max: 20 });
+  const preferredField = textField(formData.get("preferredCallTime"), "Preferred call time", { max: 20 });
   const orderRowsField = parseOrderRows(
     formData.getAll("productId"),
     formData.getAll("quantity"),
@@ -31,7 +38,7 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
     formData.getAll("newProductPrice"),
     NEW_PRODUCT_SENTINEL
   );
-  const invalid = firstFailure(notesField, durationField, followUpField, orderRowsField);
+  const invalid = firstFailure(notesField, durationField, followUpField, orderRowsField, reasonField, preferredField);
   if (invalid) return { error: invalid };
 
   const customerId = customerIdField.value;
@@ -59,6 +66,25 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
 
   const now = new Date();
 
+  // With RULES_MODE ON the disposition rules (src/lib/rules) decide the pause, the retry, the callback and the Stop
+  // list. With it OFF (the default) none of that runs and the code below is exactly what it always was.
+  const rulesOn = await isSwitchOn("RULES_MODE", prisma);
+  let effect: Extract<DispositionEffect, { ok: true }> | null = null;
+  if (rulesOn) {
+    const result = applyDisposition({
+      rule: ruleFromRow(rule),
+      now,
+      calendar: { schedules: [], closures: [] }, // Monday to Saturday 09:00 to 18:00 until the duty calendar screen (T13)
+      windowMinutes: await getSetting("CALL_WINDOW_MINUTES", prisma),
+      noAnswerStreak: customer.noAnswerStreak,
+      note: notes,
+      reasonCode: reasonField.ok ? reasonField.value : null,
+      followUpAt: followUpField.ok ? followUpField.value : null,
+    });
+    if (!result.ok) return { error: result.error };
+    effect = result;
+  }
+
   // Follow Up lets the agent pin an exact date/time (e.g. "customer said
   // call back Tuesday at 3pm") instead of always using the status's
   // default recontact interval — this becomes both the customer's next
@@ -67,6 +93,10 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
   let nextContactDate = computeNextContactDate(rule, now);
   if (outcomeKey === "FOLLOW_UP" && followUpField.ok && followUpField.value) {
     nextContactDate = followUpField.value;
+  }
+  if (effect) {
+    // an outcome with no rule-based recontact (Ordered, until pending sales exist) keeps its old interval; a Stop list outcome has none
+    nextContactDate = effect.nextContactAt ?? (effect.stop ? null : computeNextContactDate(rule, now));
   }
 
   const attemptNumber = customer.attemptCount + 1;
@@ -116,12 +146,22 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
       where: { id: customerId },
       data: {
         currentStatusKey: outcomeKey,
-        callingEligible: rule.isCallingEligible,
-        blacklisted: rule.isBlacklist,
+        callingEligible: effect ? effect.stop === null : rule.isCallingEligible,
+        blacklisted: effect ? effect.stop !== null : rule.isBlacklist,
         lastCallDate: now,
         lastCallOutcome: outcomeKey,
         nextContactDate,
         attemptCount: attemptNumber,
+        ...(effect
+          ? {
+              callPausedUntil: effect.pausedUntil ? dateKeyToDbDate(effect.pausedUntil) : null,
+              whatsappPausedUntil: effect.whatsappPausedUntil ? dateKeyToDbDate(effect.whatsappPausedUntil) : null,
+              pauseReasonKey: effect.pausedUntil ? outcomeKey : null,
+              noAnswerStreak: effect.noAnswerStreak,
+              avoidWindowKey: effect.avoidWindowKey,
+              ...(outcomeKey === "FOLLOW_UP" && preferredField.ok ? { preferredCallTime: preferredField.value } : {}),
+            }
+          : {}),
       },
     });
 
@@ -136,8 +176,16 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
         notes,
         callDurationSeconds,
         resultingOrderId,
+        ...(effect ? { result: effect.result, reasonCode: reasonField.ok ? reasonField.value : null, timeWindowKey: effect.timeWindowKey } : {}),
       },
     });
+
+    if (effect?.stop) {
+      const added = await addToStopList(tx, { customerId, reason: effect.stop, note: notes, source: "DISPOSITION", addedById: session.user.id, callLogId: callLog.id });
+      if (added.created) {
+        await writeAudit(tx, { actorId: session.user.id, action: "STOPLIST_ADDED", targetType: "StopListEntry", targetId: added.entryId, after: { customerId, reason: effect.stop }, metadata: { source: "DISPOSITION", outcomeKey, note: notes } });
+      }
+    }
 
     // This call fulfills whatever earlier callback brought the customer up
     // again. Must run before creating the new callback below, or it would
@@ -147,12 +195,14 @@ export async function recordCallOutcome(_state: RecordCallState, formData: FormD
       data: { completed: true, completedAt: now },
     });
 
-    if (nextContactDate) {
+    // Rules mode: only a Follow Up makes a callback; every other pause is served by the daily list when it ends.
+    const callbackDue = effect ? (effect.callback?.dueAt ?? null) : nextContactDate;
+    if (callbackDue) {
       await tx.callback.create({
         data: {
           customerId,
           agentId: customer.assignedAgentId,
-          dueDate: nextContactDate,
+          dueDate: callbackDue,
           sourceCallLogId: callLog.id,
         },
       });

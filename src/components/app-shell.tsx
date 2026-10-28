@@ -43,20 +43,27 @@ const LINKS: Record<EffectiveRole, { href: string; label: string }[]> = {
 
 // The etaps uploads screen exists only while the ledger switch is ON (src/app/admin/layout.tsx passes that in).
 const UPLOADS_LINK = { href: "/admin/uploads", label: "Uploads" };
+// The disposition rules screen is always there for the Owner and the Manager (the Owner turns the new rules on from it);
+// the Stop list exists only while the rules are ON.
+const RULES_LINK = { href: "/admin/disposition-rules", label: "Disposition rules" };
+const STOP_LIST_LINK = { href: "/admin/stop-list", label: "Stop list" };
 
 export function AppShell({
   role,
   name,
   showUploads = false,
+  showStopList = false,
   children,
 }: {
   role: Role;
   name: string;
   showUploads?: boolean;
+  showStopList?: boolean;
   children: React.ReactNode;
 }) {
   const effective = effectiveRole(role);
-  const links = showUploads && (effective === "OWNER" || effective === "MANAGER") ? [...LINKS[effective], UPLOADS_LINK] : LINKS[effective];
+  const isStaff = effective === "OWNER" || effective === "MANAGER";
+  const links = isStaff ? [...LINKS[effective], RULES_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">

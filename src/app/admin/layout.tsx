@@ -10,10 +10,10 @@ import { AppShell } from "@/components/app-shell";
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const session = await requirePermission("admin.area");
   // The "Uploads" link appears only while the ledger switch is ON; with it OFF the menu is exactly as before.
-  const showUploads = await isSwitchOn("LEDGER_MODE", prisma);
+  const [showUploads, showStopList] = await Promise.all([isSwitchOn("LEDGER_MODE", prisma), isSwitchOn("RULES_MODE", prisma)]);
 
   return (
-    <AppShell role={session.user.role} name={session.user.name ?? session.user.email!} showUploads={showUploads}>
+    <AppShell role={session.user.role} name={session.user.name ?? session.user.email!} showUploads={showUploads} showStopList={showStopList}>
       {children}
     </AppShell>
   );
