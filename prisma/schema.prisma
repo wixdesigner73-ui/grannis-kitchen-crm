@@ -245,13 +245,15 @@ model Customer {
   hasOpenOrder     Boolean     @default(false)
 
   // Written by the disposition rules (T9) when RULES_MODE is ON; empty until then.
-  callPausedUntil     DateTime?       @db.Date // the first day the customer may be called again
-  whatsappPausedUntil DateTime?       @db.Date
+  callPausedUntil     DateTime?           @db.Date // the first day the customer may be called again
+  whatsappPausedUntil DateTime?           @db.Date
   pauseReasonKey      String?
-  noAnswerStreak      Int             @default(0)
+  noAnswerStreak      Int                 @default(0)
   avoidWindowKey      String? // the next call should not be in this time window
   preferredCallTime   String?
   stopListEntries     StopListEntry[]
+  whatsappItems       WhatsappBatchItem[]
+  whatsappExclusions  WhatsappExclusion[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -681,4 +683,139 @@ model ShopifySyncLog {
   finishedAt DateTime?
 
   @@index([connectionId, startedAt])
+}
+
+// ---- WhatsApp module (T17) and the duty calendar it needs ------------------------------------------------------------
+
+enum ScheduleScope {
+  AGENTS
+  WHATSAPP
+  USER
+}
+
+enum ClosureKind {
+  HOLIDAY
+  LEAVE
+  DAY_OFF
+  SHORT_SHIFT
+}
+
+enum WhatsappBatchStatus {
+  GENERATED
+  SENT
+  CANCELLED
+}
+
+// One weekly duty rule. weekday 0 = Monday ... 6 = Sunday. A rule is unique per scope, person and weekday through
+// scheduleKey ("SCOPE:userId-or-dash:weekday"), because a unique index would let several NULL userIds through.
+model DutySchedule {
+  id          String        @id @default(cuid())
+  scheduleKey String        @unique
+  scope       ScheduleScope
+  userId      String?
+  weekday     Int
+  isWorking   Boolean
+  startMinute Int
+  endMinute   Int
+  updatedAt   DateTime      @updatedAt
+  updatedById String?
+}
+
+model CalendarClosure {
+  id          String        @id @default(cuid())
+  scope       ScheduleScope
+  userId      String?
+  date        DateTime      @db.Date
+  kind        ClosureKind
+  startMinute Int?
+  endMinute   Int?
+  label       String?
+  createdById String
+  createdAt   DateTime      @default(now())
+
+  @@index([scope, date])
+}
+
+// The daily WhatsApp file for one Karachi day. One live batch per day (activeKey = the day while not cancelled).
+model WhatsappBatch {
+  id            String              @id @default(cuid())
+  forDate       DateTime            @db.Date
+  status        WhatsappBatchStatus @default(GENERATED)
+  activeKey     String?             @unique
+  layout        Json
+  fileFormat    String
+  messageCount  Int
+  controlCount  Int
+  generatedAt   DateTime            @default(now())
+  generatedById String
+  sentAt        DateTime?
+  sentById      String?
+  sentCount     Int?
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelNote    String?
+
+  items WhatsappBatchItem[]
+
+  @@index([forDate])
+}
+
+// One customer in a batch. Control-group customers are recorded (isControl) but are not in the file.
+model WhatsappBatchItem {
+  id           String        @id @default(cuid())
+  batchId      String
+  batch        WhatsappBatch @relation(fields: [batchId], references: [id])
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  phoneE164    String
+  position     Int
+  isControl    Boolean       @default(false)
+  fields       Json
+  removedAt    DateTime?
+  removedById  String?
+  removeReason String?
+
+  @@unique([batchId, customerId])
+  @@index([customerId])
+}
+
+// Stopgap until customer ownership (T12): the Manager uploads an agent's regular-customer phone list; those customers are
+// not messaged. Every upload is previewed first, audit-logged and can be undone; single entries can be removed.
+model WhatsappExclusionUpload {
+  id             String    @id @default(cuid())
+  label          String
+  filename       String
+  sha256         String    @unique
+  uploadedById   String
+  uploadedAt     DateTime  @default(now())
+  rowCount       Int
+  matchedCount   Int
+  unmatchedCount Int
+  invalidCount   Int
+  alreadyCount   Int
+  addedCount     Int
+  summary        Json
+  undoneAt       DateTime?
+  undoneById     String?
+
+  exclusions WhatsappExclusion[]
+}
+
+model WhatsappExclusion {
+  id          String                  @id @default(cuid())
+  customerId  String
+  customer    Customer                @relation(fields: [customerId], references: [id])
+  uploadId    String
+  upload      WhatsappExclusionUpload @relation(fields: [uploadId], references: [id])
+  phoneE164   String
+  label       String
+  addedById   String
+  addedAt     DateTime                @default(now())
+  removedAt   DateTime?
+  removedById String?
+  removeNote  String?
+  activeKey   String?                 @unique
+
+  @@index([customerId, removedAt])
+  @@index([uploadId])
 }
