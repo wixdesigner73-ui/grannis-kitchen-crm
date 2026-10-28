@@ -80,7 +80,7 @@ export async function saveDispositionRule(_state: RuleState, formData: FormData)
 // person read the preview (the hash), so nothing is overwritten unseen.
 export async function applyAgreedDefaultsAction(_state: RuleState, formData: FormData): Promise<RuleState> {
   const session = await requirePermission("settings.rules");
-  const rows = await prisma.statusRule.findMany();
+  const rows = await prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }); // same order as the page, or the preview hash would differ
   const preview = defaultsPreview(rows.map(ruleFromRow));
   if (formData.get("previewHash") !== defaultsHash(preview)) return { error: "The rules changed since you looked at the preview. Reload the page and check again." };
   const changed = preview.filter(hasChanges);
