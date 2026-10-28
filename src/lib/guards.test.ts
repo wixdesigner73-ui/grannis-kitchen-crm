@@ -117,6 +117,8 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/disposition-rules/page.tsx": "settings.rules",
       "app/admin/stop-list/page.tsx": "stoplist.view",
       "app/admin/eligibility/page.tsx": "eligibility.explain",
+      "app/admin/whatsapp/page.tsx": "calendar.edit",
+      "app/admin/whatsapp/exclusions/page.tsx": "whatsapp.exclusions",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
@@ -158,6 +160,35 @@ describe("every admin page and area layout checks the permission", () => {
       expect(head, fn).toContain(`requirePermission("${permission}")`);
       expect(head, fn).toContain('isSwitchOn("RULES_MODE"');
     }
+  });
+
+  it("the WhatsApp actions, pages and download check the permission on the server, and the operator side checks the switch", () => {
+    const operator = read(path.join(SRC, "lib/actions/whatsapp.ts"));
+    for (const [fn, permission] of [["generateTodaysFileAction", "whatsapp.generateFile"], ["markBatchSentAction", "whatsapp.markSent"], ["cancelBatchAction", "whatsapp.generateFile"], ["removeBatchItemAction", "whatsapp.generateFile"]]) {
+      const head = operator.slice(operator.indexOf(`export async function ${fn}(`)).slice(0, 300);
+      expect(head, fn).toContain(`requirePermission("${permission}")`);
+      expect(head, fn).toContain('isSwitchOn("WHATSAPP_MODE"');
+    }
+    const setup = read(path.join(SRC, "lib/actions/whatsapp-setup.ts"));
+    for (const [fn, permission] of [
+      ["saveLayoutAction", "settings.rules"], ["saveWeeklyHoursAction", "calendar.edit"], ["addClosureAction", "calendar.edit"], ["removeClosureAction", "calendar.edit"],
+      ["previewExclusionsAction", "whatsapp.exclusions"], ["confirmExclusionsAction", "whatsapp.exclusions"], ["undoExclusionUploadAction", "whatsapp.exclusions"], ["removeExclusionAction", "whatsapp.exclusions"],
+    ]) {
+      expect(setup.slice(setup.indexOf(`export async function ${fn}(`)).slice(0, 300), fn).toContain(`requirePermission("${permission}")`);
+    }
+    const download = read(path.join(SRC, "app/api/whatsapp/batches/[id]/file/route.ts"));
+    expect(download).toContain('hasPermission("whatsapp.generateFile")');
+    expect(download).toContain('isSwitchOn("WHATSAPP_MODE"');
+    expect(download).toContain("WHATSAPP_FILE_DOWNLOADED");
+    for (const page of ["app/whatsapp/page.tsx", "app/whatsapp/batches/[id]/page.tsx"]) {
+      expect(read(path.join(SRC, page)), page).toContain('requirePermission("whatsapp.dashboard")');
+      expect(read(path.join(SRC, page)), page).toContain('isSwitchOn("WHATSAPP_MODE"');
+    }
+  });
+
+  it("the old assignment engine skips customers in today's WhatsApp file only while the switch is ON", () => {
+    const engine = read(path.join(SRC, "lib/assignment.ts"));
+    expect(engine).toContain('isSwitchOn("WHATSAPP_MODE", prisma)) ? await customersInTodaysFile');
   });
 
   it("the rule actions check the permission; only the Owner turns the rules on; the business settings screen cannot turn them on", () => {
