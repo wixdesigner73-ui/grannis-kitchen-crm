@@ -830,6 +830,10 @@ The earlier plan deleted sample data and demo users and reloaded everything. Tha
 
 **Order history and backfill before LEDGER_MODE is turned on (Owner request):** first import the etaps order history (6 to 12 months) and run the backfill script's dry run (T-backfill, its own task with its own approval, dry run and duplicate-invoice check before any write). Reason: once `LEDGER_MODE` is ON, customers' totals exclude the orders created by the older "Ordered" call outcome (source SEED) and superseded orders, so the totals of those customers drop until the real etaps orders are loaded. The dry run lists how many customers change and by how much; the Owner reads it before the switch is turned on.
 
+**WhatsApp candidate scan timing (Owner request):** before the first real daily WhatsApp file, time the candidate scan (`findWhatsappCandidates`, T17c) on the restored real backup (never on the live database). It reads every customer with an order, 1,000 at a time; it was only run on the 207-customer dev database. Record the seconds and the memory next to the T17 release gate. If it is too slow, narrow the customer pre-filter before release.
+
+**Small fix after T17 (Owner request, not yet done):** allow the same exclusion file to be uploaded again after its upload was undone (today the file checksum is unique, so it is refused).
+
 **Next.js security upgrade before the first release:** task T-SEC (section 12) is done and committed, so the release does not contain the four known Next.js advisories.
 
 **Postgres version check before M5 (Owner request):** M5 contains `ALTER TYPE "DataSource" ADD VALUE 'ETAPS'` inside a migration transaction, which needs PostgreSQL 12 or newer. Before M5 is released, confirm the live Postgres version is 12 or newer by reading it from the backup dump header (`pg_restore --list` on the dump shows "Dumped from database version"). If it is older, first release a separate one-line migration containing only that `ADD VALUE` statement, then M5 without it.
