@@ -48,8 +48,8 @@ model User {
   sessionVersion     Int       @default(0)
   lastLoginAt        DateTime?
 
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   auditLogs          AuditLog[]
   assignedCustomers  Customer[]
@@ -77,7 +77,64 @@ model StatusRule {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
+  // Disposition rules (T9, requirements 5.1 and 5.4). All nullable or defaulted; nothing reads them until RULES_MODE is ON.
+  retryMode               RetryMode?
+  retryAfterMinutes       Int?
+  pauseWorkingDays        Int?
+  attemptsBeforeLongPause Int?
+  longPauseWorkingDays    Int?
+  noteRequired            Boolean     @default(false)
+  reasonRequired          Boolean     @default(false)
+  callbackRequired        Boolean     @default(false)
+  stopReason              StopReason?
+  createsPendingSale      Boolean     @default(false)
+  earnsCommission         Boolean     @default(false)
+  pausesWhatsapp          Boolean     @default(false)
+  isFixedStop             Boolean     @default(false)
+
   customers Customer[]
+}
+
+enum RetryMode {
+  NEXT_WORKING_DAY_OTHER_WINDOW
+  SAME_DAY_LATER_OR_NEXT_DAY
+  FIXED_WORKING_DAYS
+  NONE
+}
+
+enum StopReason {
+  DONT_CALL_AGAIN
+  COMPLAINT
+  WRONG_NUMBER
+  WHATSAPP_STOP
+}
+
+enum CallResult {
+  CONNECTED
+  BUSY
+  NO_ANSWER
+}
+
+// Every customer who must not be contacted, with a reason. ACTIVE until cleared. `activeKey` is "customerId:REASON"
+// while the entry is active and NULL once it is cleared, so a normal unique index allows one active entry per
+// customer and reason and any number of cleared ones.
+model StopListEntry {
+  id          String     @id @default(cuid())
+  customerId  String
+  customer    Customer   @relation(fields: [customerId], references: [id])
+  reason      StopReason
+  note        String?
+  source      String // DISPOSITION | MANAGER | WHATSAPP_REPLY | MIGRATED
+  addedById   String?
+  callLogId   String?
+  addedAt     DateTime   @default(now())
+  clearedAt   DateTime?
+  clearedById String?
+  clearNote   String?
+  activeKey   String?    @unique
+
+  @@index([customerId, clearedAt])
+  @@index([reason, clearedAt])
 }
 
 // Generic key/value settings store backing the Settings framework, used for
@@ -186,6 +243,15 @@ model Customer {
   lastOrderAnyDate DateTime?
   lastOrderState   OrderState?
   hasOpenOrder     Boolean     @default(false)
+
+  // Written by the disposition rules (T9) when RULES_MODE is ON; empty until then.
+  callPausedUntil     DateTime?       @db.Date // the first day the customer may be called again
+  whatsappPausedUntil DateTime?       @db.Date
+  pauseReasonKey      String?
+  noAnswerStreak      Int             @default(0)
+  avoidWindowKey      String? // the next call should not be in this time window
+  preferredCallTime   String?
+  stopListEntries     StopListEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -333,35 +399,35 @@ enum EtapsRole {
 
 // One row per uploaded etaps file.
 model ReportUpload {
-  id             String       @id @default(cuid())
-  kind           ReportKind
-  status         UploadStatus
-  filename       String
-  sha256         String
-  fileStampAt    DateTime?
-  expectedFrom   DateTime
-  expectedTo     DateTime
-  actualFrom     DateTime?
-  actualTo       DateTime?
-  rowCount       Int
-  createdCount   Int
-  updatedCount   Int
-  unchangedCount Int
-  rejectedRows   Int
-  testRows       Int
-  heldRows       Int
-  warnings       Json
-  mappingVersion String
-  forcedById     String?
-  forcedNote     String?
-  uploadedById   String?
-  uploadedAt     DateTime     @default(now())
+  id                     String       @id @default(cuid())
+  kind                   ReportKind
+  status                 UploadStatus
+  filename               String
+  sha256                 String
+  fileStampAt            DateTime?
+  expectedFrom           DateTime
+  expectedTo             DateTime
+  actualFrom             DateTime?
+  actualTo               DateTime?
+  rowCount               Int
+  createdCount           Int
+  updatedCount           Int
+  unchangedCount         Int
+  rejectedRows           Int
+  testRows               Int
+  heldRows               Int
+  warnings               Json
+  mappingVersion         String
+  forcedById             String?
+  forcedNote             String?
+  uploadedById           String?
+  uploadedAt             DateTime     @default(now())
   // The original file, kept 90 days for re-checking, then set to null by a nightly job (T8).
-  raw            Bytes?
+  raw                    Bytes?
   // T8: the summary shown in the preview (counts, new usernames, changed totals with old and new
   // value, legacy-order matches), the day the uploader chose, and the "Created By is missing" tick.
-  summary               Json?
-  chosenDay             String?
+  summary                Json?
+  chosenDay              String?
   createdByConfirmedById String?
   createdByConfirmedAt   DateTime?
 
@@ -407,11 +473,11 @@ model HeldOrderRow {
 
 // The "Created By" mapping table, maintained by the manager. username is stored lower-case.
 model EtapsUser {
-  username            String    @id
+  username            String     @id
   displayName         String
   userId              String?
   etapsRole           EtapsRole?
-  firstSeenAt         DateTime  @default(now())
+  firstSeenAt         DateTime   @default(now())
   firstSeenInUploadId String?
   mappedById          String?
   mappedAt            DateTime?
@@ -481,6 +547,11 @@ model CallLog {
 
   resultingOrderId String? @unique
   resultingOrder   Order?  @relation(fields: [resultingOrderId], references: [id])
+
+  // T9 (null on every call logged before the rules switch is turned on)
+  result        CallResult?
+  reasonCode    String?
+  timeWindowKey String?
 
   createdAt DateTime  @default(now())
   callback  Callback?
