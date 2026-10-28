@@ -63,6 +63,7 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
     ["BEST_TIME_MIN_CALLS", 4],
     ["EXPLORATION_SHARE", 0.2],
     ["CAPACITY_LARGE_GAP_WEEKS", 4],
+    ["FIRST_REORDER_DAYS", 30],
     ["UPLOAD_MAX_MB", 5],
     ["UPLOAD_MAX_ROWS", 10000],
     ["UPLOAD_RAW_RETENTION_DAYS", 90],

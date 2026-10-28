@@ -47,6 +47,7 @@ const UPLOADS_LINK = { href: "/admin/uploads", label: "Uploads" };
 // the Stop list exists only while the rules are ON.
 const RULES_LINK = { href: "/admin/disposition-rules", label: "Disposition rules" };
 const STOP_LIST_LINK = { href: "/admin/stop-list", label: "Stop list" };
+const ELIGIBILITY_LINK = { href: "/admin/eligibility", label: "Who may be contacted" };
 
 export function AppShell({
   role,
@@ -63,7 +64,7 @@ export function AppShell({
 }) {
   const effective = effectiveRole(role);
   const isStaff = effective === "OWNER" || effective === "MANAGER";
-  const links = isStaff ? [...LINKS[effective], RULES_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
+  const links = isStaff ? [...LINKS[effective], RULES_LINK, ELIGIBILITY_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">

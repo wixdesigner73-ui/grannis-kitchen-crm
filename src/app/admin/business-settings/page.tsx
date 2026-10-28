@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/dal";
 import { getSettingViewsForRole } from "@/lib/settings/store";
 import { SECTION_ORDER, SECTION_TITLES } from "@/lib/settings/registry";
 import { BusinessSettingsForm } from "@/components/business-settings-form";
+import { loadMedianReorderGap } from "@/lib/eligibility/load";
 
 // The business numbers from the requirements (replacement limit, recent-order window,
 // pending-sale days, ownership window, ...), plus the Owner's costs and the switches
@@ -11,7 +12,13 @@ import { BusinessSettingsForm } from "@/components/business-settings-form";
 // them to anyone else), and the save action refuses them for everyone else.
 export default async function BusinessSettingsPage() {
   const session = await requirePermission("settings.rules");
-  const views = await getSettingViewsForRole(session.user.effectiveRole, prisma);
+  const [rawViews, gap] = await Promise.all([getSettingViewsForRole(session.user.effectiveRole, prisma), loadMedianReorderGap(prisma)]);
+  // next to "first reorder after": what repeat customers actually do, so the number can be chosen with evidence
+  const views = rawViews.map((v) =>
+    v.key === "FIRST_REORDER_DAYS"
+      ? { ...v, description: `${v.description} ${gap.medianDays === null ? "There are not enough repeat purchases yet to show the store-wide median gap." : `For comparison, repeat customers store-wide reorder after a median of ${gap.medianDays} days (${gap.gaps.toLocaleString("en-US")} gaps between orders, ${gap.customers.toLocaleString("en-US")} customers).`}` }
+      : v
+  );
 
   return (
     <div className="space-y-6">

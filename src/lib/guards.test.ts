@@ -116,6 +116,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/uploads/held/page.tsx": "etapsUsers.map",
       "app/admin/disposition-rules/page.tsx": "settings.rules",
       "app/admin/stop-list/page.tsx": "stoplist.view",
+      "app/admin/eligibility/page.tsx": "eligibility.explain",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);

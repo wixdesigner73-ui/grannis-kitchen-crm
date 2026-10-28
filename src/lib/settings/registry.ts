@@ -284,6 +284,11 @@ export const SETTINGS = {
     description: "Reorder messages wait until the last order is final, or this many days old.",
     default: 17, min: 0, max: 365,
   }),
+  FIRST_REORDER_DAYS: intSetting({
+    key: "FIRST_REORDER_DAYS", label: "First reorder after", section: "ORDERS_AND_CONTACT", unit: "days",
+    description: "A customer with only one purchase has no reorder cycle yet; they become due this many days after delivery.",
+    default: 30, min: 1, max: 365,
+  }),
   UNRESOLVED_ORDER_ALERT_DAYS: intSetting({
     key: "UNRESOLVED_ORDER_ALERT_DAYS", label: "Unresolved order alert", section: "ORDERS_AND_CONTACT", unit: "days",
     description: "Orders still not final after this many days go on the manager's “check this” list.",
