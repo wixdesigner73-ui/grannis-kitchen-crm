@@ -67,6 +67,10 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
     ["UPLOAD_MAX_MB", 5],
     ["UPLOAD_MAX_ROWS", 10000],
     ["UPLOAD_RAW_RETENTION_DAYS", 90],
+    ["WHATSAPP_CONTROL_PCT", 10],
+    ["WHATSAPP_CREDIT_DAYS", 7],
+    ["WHATSAPP_DAILY_MAX", 250],
+    ["WHATSAPP_MIN_GAP_DAYS", 14],
     ["DAILY_LEAD_TARGET_PER_AGENT", 130],
   ] as [SettingKey, unknown][])("%s = %j", (key, expected) => {
     expect(SETTINGS[key].default).toEqual(expected);

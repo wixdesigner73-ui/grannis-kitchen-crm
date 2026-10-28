@@ -9,6 +9,7 @@
 
 import { DEFAULT_SEGMENT_THRESHOLDS } from "@/lib/scoring";
 import { can, effectiveRole, type EffectiveRole, type Permission } from "@/lib/permissions";
+import { DEFAULT_LAYOUT, validateLayout, type WhatsappLayout } from "@/lib/whatsapp/layout";
 import { decimalField, wholeNumberField, type FieldResult } from "@/lib/validation";
 import type { Role } from "@/generated/prisma/enums";
 
@@ -21,6 +22,7 @@ export type SettingSection =
   | "TARGETS_AND_TIMING"
   | "LEARNING"
   | "UPLOADS"
+  | "WHATSAPP"
   | "COSTS"
   | "SWITCHES"
   | "EXISTING";
@@ -32,6 +34,7 @@ export const SECTION_ORDER: readonly SettingSection[] = [
   "TARGETS_AND_TIMING",
   "LEARNING",
   "UPLOADS",
+  "WHATSAPP",
   "COSTS",
   "SWITCHES",
 ];
@@ -43,6 +46,7 @@ export const SECTION_TITLES: Record<SettingSection, string> = {
   TARGETS_AND_TIMING: "Targets and timing",
   LEARNING: "Learning and capacity",
   UPLOADS: "Report uploads",
+  WHATSAPP: "WhatsApp daily file",
   COSTS: "Costs (Owner only)",
   SWITCHES: "Switches (Owner only)",
   EXISTING: "Existing settings",
@@ -180,6 +184,18 @@ function patternSetting(c: Common & { default: string }): SettingDef<string> {
         return fail(`${c.label} is not a valid pattern.`);
       }
       return ok(text);
+    },
+  };
+}
+
+function whatsappLayoutSetting(c: Common): SettingDef<WhatsappLayout> {
+  return {
+    ...base(c),
+    type: "json",
+    default: DEFAULT_LAYOUT,
+    parse: (raw) => {
+      const result = validateLayout(raw);
+      return result.ok ? ok(result.value) : fail(result.error);
     },
   };
 }
@@ -393,6 +409,33 @@ export const SETTINGS = {
     key: "UPLOAD_RAW_RETENTION_DAYS", label: "Keep uploaded report files for", section: "UPLOADS", unit: "days",
     description: "The original report file is kept this long for re-checking, then only the stored copy is removed. The summary, issues and orders stay.",
     default: 90, min: 7, max: 365,
+  }),
+
+  // -- WhatsApp daily file (requirements 9). The file layout has its own screen.
+  WHATSAPP_CONTROL_PCT: intSetting({
+    key: "WHATSAPP_CONTROL_PCT", label: "Never-messaged control group", section: "WHATSAPP", unit: "per cent",
+    description: "This share of customers is never sent WhatsApp messages, so the real effect of messaging can be measured. Agents still call them. Raising it only adds people.",
+    default: 10, min: 0, max: 50,
+  }),
+  WHATSAPP_CREDIT_DAYS: intSetting({
+    key: "WHATSAPP_CREDIT_DAYS", label: "WhatsApp credit window", section: "WHATSAPP", unit: "days",
+    description: "An order from the same phone within this many days after the file was marked as sent is credited to WhatsApp.",
+    default: 7, min: 1, max: 30,
+  }),
+  WHATSAPP_DAILY_MAX: intSetting({
+    key: "WHATSAPP_DAILY_MAX", label: "Most customers in one daily file", section: "WHATSAPP", unit: "customers",
+    description: "The daily file holds at most this many customers (the most overdue first).",
+    default: 250, min: 1, max: 2000,
+  }),
+  WHATSAPP_MIN_GAP_DAYS: intSetting({
+    key: "WHATSAPP_MIN_GAP_DAYS", label: "Days between WhatsApp messages", section: "WHATSAPP", unit: "days",
+    description: "A customer is not messaged again within this many days of the last file they were in. It never stops agents calling.",
+    default: 14, min: 0, max: 365,
+  }),
+  WHATSAPP_FILE_LAYOUT: whatsappLayoutSetting({
+    key: "WHATSAPP_FILE_LAYOUT", label: "WhatsApp file layout", section: "WHATSAPP",
+    description: "The columns of the daily file. Edited on the WhatsApp setup screen.",
+    onBusinessPage: false,
   }),
 
   // -- OWNER ONLY: costs (requirements 5.4, 6A). Not entered yet = empty.
