@@ -297,3 +297,28 @@ describe("several reasons at once, and repeatable answers", () => {
     expect(run(i, "WHATSAPP").eligible).toBe(false);
   });
 });
+
+describe("WhatsApp file rules (T17)", () => {
+  const gap14: EligibilityConfig = { ...config, whatsappMinGapDays: 14 };
+
+  it("a regular customer of an agent is never messaged, but may still be called", () => {
+    const i = input({ whatsappExcluded: { label: "Bilal's regulars", since: at("2026-11-02") } });
+    expect(codes(i, "WHATSAPP")).toContain("WHATSAPP_EXCLUDED");
+    expect(run(i, "WHATSAPP").eligible).toBe(false);
+    expect(run(i, "CALL").eligible).toBe(true);
+    expect(run(i, "WHATSAPP").explain.join(" ")).toContain("Bilal's regulars");
+  });
+  it("being messaged recently blocks WhatsApp only, until the gap has passed", () => {
+    const sent = (days: number) => input({ lastWhatsappSentAt: daysAgo(days) });
+    expect(codes(sent(13), "WHATSAPP", gap14)).toContain("RECENTLY_MESSAGED");
+    expect(codes(sent(14), "WHATSAPP", gap14)).not.toContain("RECENTLY_MESSAGED");
+    expect(run(sent(13), "CALL", gap14).eligible).toBe(true);
+    const r = run(sent(5), "WHATSAPP", gap14).reasons.find((x) => x.code === "RECENTLY_MESSAGED");
+    expect(r?.until).toBe("2026-12-09");
+    expect(r?.blocks).toEqual(["WHATSAPP"]);
+  });
+  it("a gap of 0 turns the rule off, and old callers without the new fields are unaffected", () => {
+    expect(codes(input({ lastWhatsappSentAt: daysAgo(1) }), "WHATSAPP", { ...config, whatsappMinGapDays: 0 })).not.toContain("RECENTLY_MESSAGED");
+    expect(run(input(), "WHATSAPP").eligible).toBe(true);
+  });
+});

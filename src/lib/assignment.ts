@@ -1,7 +1,8 @@
 import { Prisma } from "@/generated/prisma/client";
 import { addCalendarDays, dateKeyToDbDate, karachiDateKey, startOfKarachiDay } from "@/lib/time";
 import { SETTINGS } from "@/lib/settings/registry";
-import { getSetting } from "@/lib/settings/store";
+import { getSetting, isSwitchOn } from "@/lib/settings/store";
+import { customersInTodaysFile } from "@/lib/whatsapp/db";
 
 // These numbers are settings (src/lib/settings/registry.ts, ground rule 8). The
 // constants below are only their defaults, kept under the old names.
@@ -193,8 +194,11 @@ export async function generateDailyAssignments(
   // Eligible: due, not blacklisted, calling-eligible, not already the
   // subject of an active (PENDING) assignment on any date, and not a recent
   // purchaser (see RECENT_ORDER_GRACE_DAYS above).
+  // While the WhatsApp module is on, customers in today's WhatsApp file are not also given to an agent (one channel a day).
+  const inTodaysFile = (await isSwitchOn("WHATSAPP_MODE", prisma)) ? await customersInTodaysFile(prisma, date) : [];
   const eligible = await prisma.customer.findMany({
     where: {
+      ...(inTodaysFile.length > 0 ? { id: { notIn: inTodaysFile } } : {}),
       blacklisted: false,
       callingEligible: true,
       nextContactDate: { lt: eligibilityCutoff },

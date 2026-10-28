@@ -145,6 +145,14 @@ export function evaluateEligibility(input: EligibilityInput, config: Eligibility
     if (input.customer.controlGroup) {
       add({ code: "CONTROL_GROUP", label: "Control group", detail: "This customer is in the control group, which is deliberately not messaged so the effect of the messages can be measured.", until: null, blocks: ["WHATSAPP"] });
     }
+    if (input.whatsappExcluded) {
+      add({ code: "WHATSAPP_EXCLUDED", label: "Regular customer of an agent", detail: `On an agent's regular-customer list (${input.whatsappExcluded.label}) since ${dayText(karachiDateKey(input.whatsappExcluded.since))}, so not messaged on WhatsApp. A manager can remove them from the list.`, until: null, blocks: ["WHATSAPP"] });
+    }
+    const gap = config.whatsappMinGapDays ?? 0;
+    if (gap > 0 && input.lastWhatsappSentAt && ageDays(input.lastWhatsappSentAt) < gap) {
+      const until = addCalendarDays(karachiDateKey(input.lastWhatsappSentAt), gap);
+      add({ code: "RECENTLY_MESSAGED", label: "Messaged recently", detail: `In a WhatsApp file sent on ${dayText(karachiDateKey(input.lastWhatsappSentAt))}; not messaged again for ${plural(gap, "day")} (ends ${dayText(until)}). Agents can still call.`, until, blocks: ["WHATSAPP"] });
+    }
     const o = input.ownership;
     if (o && o.ownerOnDuty && o.protectedUntil && today < o.protectedUntil) {
       add({ code: "OWNER_PROTECTION", label: "Their agent still has time to call", detail: `${o.ownerName} owns this customer and is on duty; WhatsApp waits until ${dayText(o.protectedUntil)} so they can call first.`, until: o.protectedUntil, blocks: ["WHATSAPP"] });

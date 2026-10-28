@@ -47,6 +47,7 @@ export const PERMISSIONS = {
   "whatsapp.dashboard": [O, M, W],
   "whatsapp.markSent": [O, M, W],
   "whatsapp.generateFile": [O, M, W],
+  "whatsapp.exclusions": [O, M], // regular-customer lists that are never messaged (until ownership, T12)
 
   // etaps reports and mappings
   "reports.upload": [O, M],

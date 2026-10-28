@@ -22,6 +22,8 @@ export type ReasonCode =
   | "IN_AGENT_LIST_TODAY"
   | "IN_WHATSAPP_LIST_TODAY"
   | "CONTROL_GROUP"
+  | "WHATSAPP_EXCLUDED"
+  | "RECENTLY_MESSAGED"
   | "OWNER_PROTECTION"
   | "NOT_DUE"
   | "LAST_ORDER_CANCELLED_OR_RETURNED";
@@ -61,6 +63,9 @@ export type EligibilityInput = {
   pauses: { callUntil: DateKey | null; whatsappUntil: DateKey | null; reasonKey: string | null };
   today: { inAgentList: boolean; inWhatsappList: boolean };
   ownership: { ownerName: string; ownerOnDuty: boolean; protectedUntil: DateKey | null } | null; // from T12; null until then
+  // T17 (optional so older callers and tests keep working)
+  whatsappExcluded?: { label: string; since: Date } | null; // on an agent's regular-customer list: never messaged
+  lastWhatsappSentAt?: Date | null; // when a WhatsApp file with them in it was marked as sent
 };
 
 export type EligibilityConfig = {
@@ -69,6 +74,7 @@ export type EligibilityConfig = {
   finalStatusBufferDays: number; // FINAL_STATUS_BUFFER_DAYS (17)
   firstReorderDays: number; // FIRST_REORDER_DAYS (30)
   pendingSalesMode: boolean; // PENDING_SALES_MODE: while OFF the older "Ordered" outcome counts as a sale
+  whatsappMinGapDays?: number; // WHATSAPP_MIN_GAP_DAYS (14): WhatsApp only, never blocks calls
 };
 
 export type DueResult = {
