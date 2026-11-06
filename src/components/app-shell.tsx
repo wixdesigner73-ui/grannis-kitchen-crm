@@ -9,6 +9,9 @@ const OWNER_LINKS = [
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/assignments", label: "Assignments" },
   { href: "/admin/agents", label: "Team Analytics" },
+  { href: "/admin/callbacks", label: "Callbacks" },
+  { href: "/admin/blacklist", label: "Blacklisted" },
+  { href: "/admin/sales", label: "Record a sale" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/business-settings", label: "Business settings" },
   { href: "/admin/products", label: "Products" },
@@ -21,7 +24,10 @@ const OWNER_LINKS = [
 // What a Manager can open today. It grows as the Manager's screens are built
 // (uploads, Stop list, calendar ...); the existing screens above stay Owner-only until T4b.
 const MANAGER_LINKS = [
-  { href: "/admin", label: "Home" },
+  { href: "/admin", label: "Dashboard" },
+  { href: "/admin/callbacks", label: "Callbacks" },
+  { href: "/admin/blacklist", label: "Blacklisted" },
+  { href: "/admin/sales", label: "Record a sale" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/business-settings", label: "Business settings" },
 ];

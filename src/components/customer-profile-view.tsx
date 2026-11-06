@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { CallLogForm } from "@/components/call-log-form";
@@ -26,7 +27,8 @@ function formatDateTime(value: Date | null) {
   });
 }
 
-export async function CustomerProfileView({ customerId }: { customerId: string }) {
+// recordSaleHref is given on the Owner's screen only: a link to record a sale for an agent (T-TEAM D).
+export async function CustomerProfileView({ customerId, recordSaleHref }: { customerId: string; recordSaleHref?: string }) {
   const rulesOn = await isSwitchOn("RULES_MODE", prisma);
   const [customer, statusRules, products] = await Promise.all([
     prisma.customer.findUnique({
@@ -60,6 +62,13 @@ export async function CustomerProfileView({ customerId }: { customerId: string }
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">{customer.name}</h1>
+        {recordSaleHref && (
+          <p className="mt-1 text-sm">
+            <Link href={recordSaleHref} className="text-slate-700 dark:text-slate-200 underline">
+              Record a sale for an agent
+            </Link>
+          </p>
+        )}
         <div className="mt-2">
           <EditCustomerForm
             customer={{
