@@ -4,6 +4,7 @@
 // overwritten silently. Pure.
 
 import { EMPTY_RULE_FIELDS, RULE_FIELD_NAMES, type DispositionRule, type RuleFields } from "@/lib/rules/types";
+import { TEAM_DISPOSITIONS } from "@/lib/team/dispositions";
 
 const rule = (over: Partial<RuleFields>): RuleFields => ({ ...EMPTY_RULE_FIELDS, ...over });
 
@@ -21,6 +22,8 @@ export const AGREED_DEFAULTS: Record<string, RuleFields> = {
   DO_NOT_CALL_AGAIN: rule({ stopReason: "DONT_CALL_AGAIN", isFixedStop: true }),
   WRONG_NUMBER: rule({ stopReason: "WRONG_NUMBER", isFixedStop: true }),
   COMPLAINT: rule({ stopReason: "COMPLAINT", isFixedStop: true, noteRequired: true, pausesWhatsapp: true }),
+  // T-TEAM: Power Off, Call Dropped During Conversation, Already Called (their rows are added by their own audited button)
+  ...Object.fromEntries(TEAM_DISPOSITIONS.map((d) => [d.key, d.rule])),
 };
 
 // The two outcomes added by T9. They are created only when the Owner turns RULES_MODE ON (never by a migration),

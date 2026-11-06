@@ -94,6 +94,12 @@ export const PERMISSIONS = {
   "audit.view": [O, M],
   "campaigns.manage": [O, M],
 
+  // team requests (T-TEAM): the dashboard, all agents' callbacks, the blacklisted list, and a sale recorded for an agent
+  "dashboard.view": [O, M],
+  "callbacks.viewAll": [O, M],
+  "blacklist.view": [O, M],
+  "sales.recordForAgent": [O, M],
+
   // capacity
   "capacity.view": [O, M],
   "hrReport.export": [O, M],

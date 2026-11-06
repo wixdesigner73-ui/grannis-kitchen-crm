@@ -22,7 +22,7 @@ export default async function CallActivityPage({
 }) {
   await requirePermission("legacyAdmin.area"); // Owner only until T4b
   const { range: rangeParam, from, to, agentId, outcome, page: pageParam } = await searchParams;
-  const range: DateRangeKey = (["today", "yesterday", "7d", "custom"] as const).includes(rangeParam as DateRangeKey)
+  const range: DateRangeKey = (["today", "yesterday", "7d", "custom"] as readonly DateRangeKey[]).includes(rangeParam as DateRangeKey)
     ? (rangeParam as DateRangeKey)
     : "today";
   const page = Math.max(1, Number(pageParam) || 1);

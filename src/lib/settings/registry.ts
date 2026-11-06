@@ -356,6 +356,11 @@ export const SETTINGS = {
   }),
 
   // -- targets and timing (requirements 3, 6)
+  CARRY_FORWARD_MAX_WORKING_DAYS: intSetting({
+    key: "CARRY_FORWARD_MAX_WORKING_DAYS", label: "Carry-forward limit", section: "TARGETS_AND_TIMING", unit: "working days",
+    description: "An uncalled number stays with its agent on top of the next day's new numbers for at most this many working days, then goes back to the pool. Applies once the carry-forward switch is ON.",
+    default: 3, min: 0, max: 30,
+  }),
   AGENT_DAILY_TARGET_PKR: intSetting({
     key: "AGENT_DAILY_TARGET_PKR", label: "Agent daily sales target", section: "TARGETS_AND_TIMING", unit: "PKR",
     description: "The value target per agent per working day (claimed plus confirmed sales).",
@@ -479,6 +484,13 @@ export const SETTINGS = {
   WHATSAPP_MODE: boolSetting({
     key: "WHATSAPP_MODE", label: "WhatsApp switch", ...OWNER_SWITCH,
     description: "ON: the WhatsApp daily file is built and customers in today's batch are kept out of agent lists.",
+    default: false,
+  }),
+
+  // The carry-forward switch is turned on only from the Assignments screen, after its preview (hence not on the Business page).
+  CARRY_FORWARD_MODE: boolSetting({
+    key: "CARRY_FORWARD_MODE", label: "Carry-forward switch", ...OWNER_SWITCH, onBusinessPage: false,
+    description: "ON: uncalled numbers are carried for at most the carry-forward limit and re-checked every morning; the rest go back to the pool.",
     default: false,
   }),
 

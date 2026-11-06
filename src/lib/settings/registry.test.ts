@@ -105,9 +105,22 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
   });
 });
 
+describe("T-TEAM settings", () => {
+  it("the carry-forward limit defaults to 3 working days and the Manager may change it", () => {
+    expect(SETTINGS.CARRY_FORWARD_MAX_WORKING_DAYS.default).toBe(3);
+    expect(canEditSetting("MANAGER", "CARRY_FORWARD_MAX_WORKING_DAYS")).toBe(true);
+    expect(canEditSetting("AGENT", "CARRY_FORWARD_MAX_WORKING_DAYS")).toBe(false);
+    expect(SETTINGS.CARRY_FORWARD_MAX_WORKING_DAYS.parse(0).ok).toBe(true);
+    expect(SETTINGS.CARRY_FORWARD_MAX_WORKING_DAYS.parse(31).ok).toBe(false);
+  });
+  it("the carry-forward switch is not on the Business settings page (it has its own preview)", () => {
+    expect(SETTINGS.CARRY_FORWARD_MODE.onBusinessPage).toBe(false);
+  });
+});
+
 describe("switches and Owner-only settings", () => {
-  it("there are six switches and all default to OFF", () => {
-    expect(SWITCH_KEYS.sort()).toEqual(["LEDGER_MODE", "LISTS_MODE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
+  it("there are seven switches and all default to OFF", () => {
+    expect(SWITCH_KEYS.sort()).toEqual(["CARRY_FORWARD_MODE", "LEDGER_MODE", "LISTS_MODE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
     for (const key of SWITCH_KEYS) expect(SETTINGS[key].default).toBe(false);
   });
 

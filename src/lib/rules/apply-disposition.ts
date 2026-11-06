@@ -10,7 +10,8 @@ import { instantFromKarachi, karachiDateKey, minutesSinceMidnightKarachi, type D
 
 const AGENTS: Who = { scope: "AGENTS" };
 
-export const RESULT_BY_KEY: Record<string, CallResult> = { NO_ANSWER: "NO_ANSWER", BUSY: "BUSY" };
+// Power Off (T-TEAM) counts as no answer. Call Dropped and Already Called are connected calls (the default).
+export const RESULT_BY_KEY: Record<string, CallResult> = { NO_ANSWER: "NO_ANSWER", POWER_OFF: "NO_ANSWER", BUSY: "BUSY" };
 export const resultFor = (key: string): CallResult => RESULT_BY_KEY[key] ?? "CONNECTED";
 
 // ---- time windows (the day's duty hours cut into pieces of CALL_WINDOW_MINUTES) ----------------------------------

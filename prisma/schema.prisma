@@ -54,7 +54,8 @@ model User {
   auditLogs          AuditLog[]
   assignedCustomers  Customer[]
   customerNotes      CustomerNote[]
-  callLogs           CallLog[]
+  callLogs           CallLog[]          @relation("CallLogAgent")
+  recordedCallLogs   CallLog[]          @relation("CallLogRecordedBy")
   callbacks          Callback[]
   dailyAssignments   DailyAssignment[]
   campaigns          Campaign[]
@@ -540,7 +541,11 @@ model CallLog {
   customer   Customer @relation(fields: [customerId], references: [id])
 
   agentId String
-  agent   User   @relation(fields: [agentId], references: [id])
+  agent   User   @relation("CallLogAgent", fields: [agentId], references: [id])
+
+  // T-TEAM: set when the Owner or Manager recorded this sale for the agent (the agent above gets the credit).
+  recordedById String?
+  recordedBy   User?   @relation("CallLogRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
 
   attemptNumber       Int
   outcomeKey          String
@@ -560,6 +565,7 @@ model CallLog {
 
   @@index([customerId])
   @@index([agentId])
+  @@index([recordedById])
 }
 
 // Scheduled follow-up tasks, auto-created from a call outcome that has a
@@ -604,6 +610,8 @@ model DailyAssignment {
   leadCategory String
   status       String    @default("PENDING") // PENDING | COMPLETED | CANCELLED
   completedAt  DateTime?
+  // T-TEAM: why a PENDING assignment ended without a call (CARRY_LIMIT | NO_LONGER_ELIGIBLE | AGENT_DEACTIVATED). Null otherwise.
+  endReason    String?
 
   createdAt DateTime @default(now())
 

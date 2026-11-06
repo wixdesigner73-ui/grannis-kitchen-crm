@@ -43,4 +43,24 @@ describe("resolveDateRange (Karachi business days)", () => {
     const now = new Date("2026-10-31T10:00:00Z");
     expect(iso(resolveDateRange("yesterday", undefined, undefined, now))).toEqual(["2026-10-29T19:00:00.000Z", "2026-10-30T19:00:00.000Z"]);
   });
+
+  it("month runs from the 1st of the Karachi month to the end of today", () => {
+    expect(iso(resolveDateRange("month", undefined, undefined, NOW))).toEqual(["2026-09-30T19:00:00.000Z", "2026-10-17T19:00:00.000Z"]);
+  });
+  it("month starts on the Karachi 1st even when it is still the last day of the month in UTC", () => {
+    const now = new Date("2026-10-31T20:00:00Z"); // 01:00 on 1 Nov in Karachi
+    expect(iso(resolveDateRange("month", undefined, undefined, now))).toEqual(["2026-10-31T19:00:00.000Z", "2026-11-01T19:00:00.000Z"]);
+  });
+  it("lastMonth is the whole previous month", () => {
+    expect(iso(resolveDateRange("lastMonth", undefined, undefined, NOW))).toEqual(["2026-08-31T19:00:00.000Z", "2026-09-30T19:00:00.000Z"]);
+  });
+  it("lastMonth in January is December of the year before", () => {
+    const now = new Date("2026-01-15T10:00:00Z");
+    expect(iso(resolveDateRange("lastMonth", undefined, undefined, now))).toEqual(["2025-11-30T19:00:00.000Z", "2025-12-31T19:00:00.000Z"]);
+  });
+  it("all runs from the start of the records to the end of today", () => {
+    const r = resolveDateRange("all", undefined, undefined, NOW);
+    expect(r.start.getUTCFullYear()).toBeLessThanOrEqual(2000);
+    expect(r.end.toISOString()).toBe("2026-10-17T19:00:00.000Z");
+  });
 });
