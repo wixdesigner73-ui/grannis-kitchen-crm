@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/dal";
 import { checkNewPassword, describePasswordProblems, hashPassword } from "@/lib/password";
 import { emailField, firstFailure, isValidId, textField } from "@/lib/validation";
+import { returnAgentNumbers } from "@/lib/team/carry-db";
 
 export async function toggleAgentStatus(agentId: string) {
   const session = await requireRole("ADMIN");
@@ -14,16 +15,19 @@ export async function toggleAgentStatus(agentId: string) {
   if (!agent || agent.role !== "AGENT") return;
 
   const nextStatus = agent.agentStatus === "ACTIVE" ? "INACTIVE" : "ACTIVE";
-  await prisma.user.update({ where: { id: agentId }, data: { agentStatus: nextStatus } });
-
-  await prisma.auditLog.create({
-    data: {
-      actorId: session.user.id,
-      action: "TOGGLE_AGENT_STATUS",
-      targetType: "User",
-      targetId: agentId,
-      metadata: { agentStatus: nextStatus },
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: agentId }, data: { agentStatus: nextStatus } });
+    await tx.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: "TOGGLE_AGENT_STATUS",
+        targetType: "User",
+        targetId: agentId,
+        metadata: { agentStatus: nextStatus },
+      },
+    });
+    // A deactivated agent's open numbers go back to the pool at once.
+    if (nextStatus === "INACTIVE") await returnAgentNumbers(tx, agentId, { id: session.user.id });
   });
 
   revalidatePath("/admin/agents");

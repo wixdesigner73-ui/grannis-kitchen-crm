@@ -1,9 +1,14 @@
+import Link from "next/link";
 import { requireSession } from "@/lib/dal";
 import { prisma } from "@/lib/prisma";
 import { LeadCard } from "@/components/lead-card";
 import { computeRecommendation, type PurchaseHistory } from "@/lib/recommendations";
 import { ThemedSelect } from "@/components/themed-select";
-import { todayDbDate } from "@/lib/time";
+import { formatKarachi, karachiDayRange, todayDateKey, todayDbDate } from "@/lib/time";
+import { isSwitchOn } from "@/lib/settings/store";
+import { planCarry } from "@/lib/team/carry-db";
+import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
+import { formatUsed } from "@/lib/team/agent-day";
 
 const customerSelect = {
   id: true,
@@ -39,45 +44,68 @@ export default async function AgentQueuePage({
   const { status } = await searchParams;
   const session = await requireSession();
   const agentId = session.user.id;
+  const now = new Date();
   const assignDate = todayDbDate(); // the Karachi calendar day, not the server's
+  const dayKey = todayDateKey(now);
+  const { start: dayStart, end: dayEnd } = karachiDayRange(dayKey);
 
   const statusFilter = status ? { customer: { currentStatusKey: status } } : {};
 
-  const [statusRules, carryForwardCount, todayQueueCount, completedToday, carryForward, todayQueue] =
-    await Promise.all([
-      prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }),
-      prisma.dailyAssignment.count({ where: { agentId, status: "PENDING", assignDate: { lt: assignDate } } }),
-      prisma.dailyAssignment.count({ where: { agentId, status: "PENDING", assignDate } }),
-      prisma.dailyAssignment.count({ where: { agentId, status: "COMPLETED", assignDate } }),
-      prisma.dailyAssignment.findMany({
-        where: { agentId, status: "PENDING", assignDate: { lt: assignDate }, ...statusFilter },
-        include: { customer: { select: customerSelect } },
-        orderBy: { customer: { priorityScore: "desc" } },
-      }),
-      prisma.dailyAssignment.findMany({
-        where: { agentId, status: "PENDING", assignDate, ...statusFilter },
-        include: { customer: { select: customerSelect } },
-        orderBy: { customer: { priorityScore: "desc" } },
-      }),
-    ]);
+  const [statusRules, todayQueueCount, completedList, carryForwardAll, todayQueue, carryOn] = await Promise.all([
+    prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }),
+    prisma.dailyAssignment.count({ where: { agentId, status: "PENDING", assignDate } }),
+    // the numbers worked today move here, out of the queue
+    prisma.dailyAssignment.findMany({
+      where: { agentId, status: "COMPLETED", completedAt: { gte: dayStart, lt: dayEnd } },
+      orderBy: { completedAt: "desc" },
+      select: { id: true, completedAt: true, customer: { select: { id: true, name: true, phone: true, lastCallOutcome: true, currentStatus: { select: { label: true } } } } },
+    }),
+    prisma.dailyAssignment.findMany({
+      where: { agentId, status: "PENDING", assignDate: { lt: assignDate }, ...statusFilter },
+      include: { customer: { select: customerSelect } },
+      orderBy: { customer: { priorityScore: "desc" } },
+    }),
+    prisma.dailyAssignment.findMany({
+      where: { agentId, status: "PENDING", assignDate, ...statusFilter },
+      include: { customer: { select: customerSelect } },
+      orderBy: { customer: { priorityScore: "desc" } },
+    }),
+    isSwitchOn("CARRY_FORWARD_MODE", prisma),
+  ]);
 
-  const assignedToday = todayQueueCount + completedToday;
-  const totalWorkload = carryForwardCount + assignedToday;
-  const completionRate = assignedToday > 0 ? Math.round((completedToday / assignedToday) * 100) : 0;
+  // Carried-forward numbers: with the carry switch ON, a number that is no longer allowed (ordered since, blacklisted, paused,
+  // a callback set for later) or has been carried too long is not shown; the next daily run sends it back to the pool.
+  let carryForward = carryForwardAll;
+  let hidden = 0;
+  let carryForwardCount = await prisma.dailyAssignment.count({ where: { agentId, status: "PENDING", assignDate: { lt: assignDate } } });
+  if (carryOn) {
+    const verdicts = await planCarry(prisma, now, { agentId });
+    const keep = new Set(verdicts.filter((v) => v.decision.keep).map((v) => v.id));
+    hidden = verdicts.length - keep.size;
+    carryForward = carryForwardAll.filter((a) => keep.has(a.id));
+    carryForwardCount = keep.size;
+  }
+
+  // "Used of assigned": the numbers I had today (new and carried, still open or closed today) that I called today.
+  const day = (await usedOfAssignedByAgent(prisma, [agentId], dayKey)).get(agentId) ?? { assigned: 0, used: 0 };
+  const assigned = Math.max(0, day.assigned - hidden);
+  const used = Math.min(day.used, assigned);
+  const remaining = todayQueueCount + carryForwardCount;
+  const completionRate = assigned > 0 ? Math.round((used / assigned) * 100) : 0;
 
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">My Calling Queue</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          {assignedToday} assigned today · {carryForwardCount} carried forward · {totalWorkload} total workload
+          {formatUsed({ assigned, used })} used today · {todayQueueCount} new today · {carryForwardCount} carried forward
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <StatCard label="Assigned today" value={assignedToday} />
-        <StatCard label="Completed" value={completedToday} />
-        <StatCard label="Remaining today" value={todayQueueCount} />
+        <StatCard label="Used / assigned today" value={formatUsed({ assigned, used })} />
+        <StatCard label="Carried forward" value={carryForwardCount} />
+        <StatCard label="Remaining" value={remaining} />
         <StatCard label="Completion rate" value={`${completionRate}%`} />
       </div>
 
@@ -140,6 +168,40 @@ export default async function AgentQueuePage({
             <p className="text-sm text-slate-600 dark:text-slate-300">Today&apos;s new queue is clear — nice work.</p>
           )}
         </div>
+      </div>
+
+      <div>
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Completed today ({completedList.length})</h2>
+        {completedList.length === 0 ? (
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Numbers you have worked today appear here.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+                <tr>
+                  <th className="px-4 py-2 font-medium">Customer</th>
+                  <th className="px-4 py-2 font-medium">Phone</th>
+                  <th className="px-4 py-2 font-medium">Result</th>
+                  <th className="px-4 py-2 font-medium">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {completedList.map((a) => (
+                  <tr key={a.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                    <td className="px-4 py-2">
+                      <Link href={`/agent/customers/${a.customer.id}`} className="text-slate-900 dark:text-slate-100 hover:underline">
+                        {a.customer.name}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{a.customer.phone}</td>
+                    <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{a.customer.currentStatus?.label ?? a.customer.lastCallOutcome ?? "-"}</td>
+                    <td className="px-4 py-2 whitespace-nowrap text-slate-600 dark:text-slate-300">{a.completedAt ? formatKarachi(a.completedAt) : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

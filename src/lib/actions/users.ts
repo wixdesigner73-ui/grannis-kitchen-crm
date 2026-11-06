@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/dal";
 import { canManageUser, creatableRoles, ROLE_LABELS } from "@/lib/permissions";
 import { checkNewPassword, describePasswordProblems, hashPassword } from "@/lib/password";
 import { emailField, firstFailure, idField, textField } from "@/lib/validation";
+import { returnAgentNumbers } from "@/lib/team/carry-db";
 import type { Role } from "@/generated/prisma/enums";
 
 export type UserActionState = { error?: string; success?: string } | undefined;
@@ -88,6 +89,8 @@ export async function setUserStatus(_state: UserActionState, formData: FormData)
         after: { agentStatus: status },
       },
     });
+    // A deactivated agent's open numbers go back to the pool at once, so they are not stuck with someone who cannot work them.
+    if (status === "INACTIVE" && target.role === "AGENT") await returnAgentNumbers(tx, target.id, { id: session.user.id });
   });
 
   revalidatePath("/admin/users");
