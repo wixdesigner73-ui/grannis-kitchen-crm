@@ -1,5 +1,6 @@
 import { requireSession } from "@/lib/dal";
 import { prisma } from "@/lib/prisma";
+import { NO_ANSWER_KEYS } from "@/lib/team/dispositions";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
@@ -10,19 +11,21 @@ export default async function MyAnalyticsPage() {
   const agentId = session.user.id;
 
   const [attempted, connected, ordersWithLogs] = await Promise.all([
-    prisma.callLog.count({ where: { agentId } }),
-    prisma.callLog.count({ where: { agentId, outcomeKey: { not: "NO_ANSWER" } } }),
+    // a sale a manager recorded for the agent is not a call the agent made; Power Off counts as no answer
+    prisma.callLog.count({ where: { agentId, recordedById: null } }),
+    prisma.callLog.count({ where: { agentId, recordedById: null, outcomeKey: { notIn: [...NO_ANSWER_KEYS] } } }),
     prisma.callLog.findMany({
       where: { agentId, resultingOrderId: { not: null } },
-      select: { resultingOrder: { select: { totalAmount: true } } },
+      select: { recordedById: true, resultingOrder: { select: { totalAmount: true } } },
     }),
   ]);
 
   const orders = ordersWithLogs.length;
   const revenue = ordersWithLogs.reduce((sum, c) => sum + Number(c.resultingOrder?.totalAmount ?? 0), 0);
-  const conversionRate = attempted > 0 ? Math.round((orders / attempted) * 1000) / 10 : 0;
+  const ownOrders = ordersWithLogs.filter((c) => c.recordedById === null).length; // a sale a manager recorded for you is not one of your calls
+  const conversionRate = attempted > 0 ? Math.round((ownOrders / attempted) * 1000) / 10 : 0;
   const averageOrderValue = orders > 0 ? revenue / orders : 0;
-  const averageCallsPerOrder = orders > 0 ? Math.round((attempted / orders) * 10) / 10 : null;
+  const averageCallsPerOrder = ownOrders > 0 ? Math.round((attempted / ownOrders) * 10) / 10 : null;
 
   const cards: { label: string; value: string }[] = [
     { label: "Calls attempted", value: String(attempted) },

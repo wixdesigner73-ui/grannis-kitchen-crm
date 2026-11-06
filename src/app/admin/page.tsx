@@ -1,93 +1,227 @@
 import Link from "next/link";
+import { prisma } from "@/lib/prisma";
 import { getDailyKpis, getCustomerHealth } from "@/lib/dashboard-metrics";
 import { requirePermission } from "@/lib/dal";
 import { can } from "@/lib/permissions";
+import { resolveDateRange, type DateRangeKey } from "@/lib/date-range";
+import { formatKarachi, isValidDateKey, todayDateKey } from "@/lib/time";
+import { DashboardPeriodForm, PERIOD_KEYS, PERIOD_OPTIONS } from "@/components/dashboard-period-form";
+import { claimedSaleLines, claimedSalesPage, SALES_PAGE_SIZE } from "@/lib/team/sales-db";
+import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
+import { formatUsed } from "@/lib/team/agent-day";
+import { formatItems, revenueByAgent, totalClaimed } from "@/lib/team/revenue";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
 }
 
-// The home of the admin area. The Owner sees the dashboard; a Manager (who may not
-// open the existing screens yet) sees a short welcome. This page must never refuse
-// anyone who may enter the area: it is where everyone who is refused elsewhere lands.
-export default async function AdminHomePage() {
-  const session = await requirePermission("admin.area");
-  if (!can(session.user.effectiveRole, "legacyAdmin.area")) {
-    return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Welcome, {session.user.name ?? "Manager"}</h1>
-        <p className="max-w-xl text-sm text-slate-600 dark:text-slate-300">
-          Your tools (report uploads, the Stop list, duty hours and more) will appear here as they are added. For now you can
-          manage agents and WhatsApp operators under <strong>Users</strong>.
-        </p>
-      </div>
-    );
-  }
-  return <AdminDashboard />;
-}
+type SearchParams = { range?: string; from?: string; to?: string; page?: string };
 
-async function AdminDashboard() {
-  // Sequential, not Promise.all: the local dev Postgres enforces a hard
-  // connection_limit=10 server-side, and each of these already fans out
-  // several queries internally.
+// The home of the admin area, for the Owner and the Manager: revenue for any period, agent by agent, the converted orders,
+// today's call numbers and a way into the callbacks and the blacklisted numbers. Revenue here is CLAIMED sales: what
+// agents recorded in the CRM with "Ordered", not yet confirmed by etaps or delivery.
+export default async function AdminHomePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const session = await requirePermission("dashboard.view");
+  const isOwner = can(session.user.effectiveRole, "legacyAdmin.area");
+  const query = await searchParams;
+  const range: DateRangeKey = (PERIOD_KEYS as readonly string[]).includes(query.range ?? "") ? (query.range as DateRangeKey) : "today";
+  const from = query.from && isValidDateKey(query.from) ? query.from : undefined;
+  const to = query.to && isValidDateKey(query.to) ? query.to : undefined;
+  const page = Math.max(1, Math.min(Number.parseInt(query.page ?? "1", 10) || 1, 10_000));
+  const period = resolveDateRange(range, from, to);
+  const periodLabel = range === "custom" ? `${from ?? todayDateKey()} to ${to ?? "today"}` : (PERIOD_OPTIONS.find((o) => o.value === range)?.label ?? "Today");
+
+  // Sequential, not Promise.all: the local dev Postgres enforces a hard connection_limit=10 server-side.
   const kpis = await getDailyKpis();
   const health = await getCustomerHealth();
+  const lines = await claimedSaleLines(prisma, period);
+  const sales = await claimedSalesPage(prisma, period, page);
 
-  // Cards with an href drill into the Call Activity browser filtered to
-  // match the stat — e.g. clicking "No Answer today" shows exactly those
-  // call records, pre-filtered to today's date and that outcome.
+  const total = totalClaimed(lines);
+  const byAgent = revenueByAgent(lines);
+  const agents = await prisma.user.findMany({
+    where: { role: "AGENT", OR: [{ agentStatus: "ACTIVE" }, { id: { in: byAgent.map((r) => r.agentId) } }] },
+    select: { id: true, name: true, agentStatus: true },
+    orderBy: { name: "asc" },
+  });
+  const used = await usedOfAssignedByAgent(prisma, agents.map((a) => a.id), todayDateKey());
+  const revenueOf = new Map(byAgent.map((r) => [r.agentId, r]));
+  const agentRows = agents
+    .map((a) => ({ ...a, orders: revenueOf.get(a.id)?.orders ?? 0, revenue: revenueOf.get(a.id)?.revenue ?? 0, used: used.get(a.id) }))
+    .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
+
+  // Cards with an href drill into another screen. The Call Activity browser is Owner-only for now.
   const kpiCards: { label: string; value: string; href?: string; highlight?: boolean }[] = [
     { label: "Assigned today", value: String(kpis.assigned) },
-    { label: "Attempted today", value: String(kpis.attempted), href: "/admin/reports/calls?range=today" },
+    { label: "Attempted today", value: String(kpis.attempted), href: isOwner ? "/admin/reports/calls?range=today" : undefined },
     { label: "Connected today", value: String(kpis.connected) },
-    {
-      label: "No Answer today",
-      value: String(kpis.noAnswer),
-      href: "/admin/reports/calls?range=today&outcome=NO_ANSWER",
-      highlight: true,
-    },
-    { label: "Orders today", value: String(kpis.orders), href: "/admin/reports/calls?range=today&outcome=ORDERED" },
+    { label: "No Answer today", value: String(kpis.noAnswer), href: isOwner ? "/admin/reports/calls?range=today&outcome=NO_ANSWER" : undefined, highlight: true },
+    { label: "Orders today", value: String(kpis.orders), href: isOwner ? "/admin/reports/calls?range=today&outcome=ORDERED" : undefined },
     { label: "Conversion rate", value: `${kpis.conversionRate}%` },
-    { label: "Revenue today", value: formatMoney(kpis.revenue) },
-    { label: "Average order value", value: formatMoney(kpis.averageOrderValue) },
-    { label: "Callbacks due today", value: String(kpis.callbacksDue) },
-    { label: "Overdue callbacks", value: String(kpis.callbacksOverdue) },
+    { label: "Callbacks due today", value: String(kpis.callbacksDue), href: "/admin/callbacks" },
+    { label: "Overdue callbacks", value: String(kpis.callbacksOverdue), href: "/admin/callbacks" },
   ];
+
+  const card = "rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm";
+  const th = "px-4 py-2 font-medium";
+  const totalPages = Math.max(1, Math.ceil(sales.total / SALES_PAGE_SIZE));
+  const pageLink = (p: number) => {
+    const params = new URLSearchParams({ range });
+    if (range === "custom") {
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+    }
+    params.set("page", String(p));
+    return `/admin?${params.toString()}`;
+  };
 
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Admin Dashboard</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Today&apos;s call center performance at a glance.</p>
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Dashboard</h1>
+        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Revenue, agents and today&apos;s calling at a glance.</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-        {kpiCards.map((card) => {
-          const body = (
-            <>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{card.label}</p>
-              <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{card.value}</p>
-            </>
-          );
-          const className = `rounded-xl border p-5 shadow-sm ${
-            card.highlight
-              ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950"
-              : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-          } ${card.href ? "transition hover:shadow-md hover:border-slate-300 dark:hover:border-slate-500" : ""}`;
+      <section className="space-y-4" aria-label="Revenue">
+        <DashboardPeriodForm range={range} from={from} to={to} action="/admin" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className={card}>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Claimed revenue · {periodLabel}</p>
+            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{formatMoney(total.revenue)}</p>
+          </div>
+          <div className={card}>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Orders recorded</p>
+            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{total.orders}</p>
+          </div>
+          <div className={card}>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Average order value</p>
+            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{formatMoney(total.orders > 0 ? total.revenue / total.orders : 0)}</p>
+          </div>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Claimed: sales the agents recorded in the CRM with &ldquo;Ordered&rdquo;, counted on the day they were recorded (Karachi time). They are not yet confirmed by etaps or delivery.
+        </p>
+      </section>
 
-          return card.href ? (
-            <Link key={card.label} href={card.href} className={className}>
-              {body}
-            </Link>
-          ) : (
-            <div key={card.label} className={className}>
-              {body}
-            </div>
-          );
-        })}
-      </div>
+      <section aria-label="Agents">
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Agent-wise revenue · {periodLabel}</h2>
+        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+              <tr>
+                <th className={th}>Agent</th>
+                <th className={th}>Orders</th>
+                <th className={th}>Claimed revenue</th>
+                <th className={th}>Numbers used today (used / assigned)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {agentRows.map((a) => (
+                <tr key={a.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                  <td className="px-4 py-2 text-slate-900 dark:text-slate-100">
+                    {a.name}
+                    {a.agentStatus !== "ACTIVE" && <span className="ml-2 text-xs text-slate-500">(inactive)</span>}
+                  </td>
+                  <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{a.orders}</td>
+                  <td className="px-4 py-2 text-slate-900 dark:text-slate-100">{formatMoney(a.revenue)}</td>
+                  <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{a.used ? formatUsed(a.used) : "0 / 0"}</td>
+                </tr>
+              ))}
+              {agentRows.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-6 text-center text-slate-600 dark:text-slate-300">
+                    No agents yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-      <div>
+      <section aria-label="Converted orders">
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Converted orders · {periodLabel} ({sales.total})</h2>
+        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
+              <tr>
+                <th className={th}>Time</th>
+                <th className={th}>Agent</th>
+                <th className={th}>Customer</th>
+                <th className={th}>Products</th>
+                <th className={th}>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sales.rows.map((s) => (
+                <tr key={s.id} className="border-b border-slate-100 dark:border-slate-800 last:border-0 align-top">
+                  <td className="px-4 py-2 whitespace-nowrap text-slate-600 dark:text-slate-300">{formatKarachi(s.at)}</td>
+                  <td className="px-4 py-2 text-slate-900 dark:text-slate-100">
+                    {s.agentName}
+                    {s.recordedByName && <span className="block text-xs text-slate-500 dark:text-slate-400">recorded by {s.recordedByName}</span>}
+                  </td>
+                  <td className="px-4 py-2 text-slate-900 dark:text-slate-100">
+                    {isOwner ? (
+                      <Link href={`/admin/customers/${s.customerId}`} className="hover:underline">
+                        {s.customerName}
+                      </Link>
+                    ) : (
+                      s.customerName
+                    )}
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">{s.customerPhone}</span>
+                  </td>
+                  <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatItems(s.items)}</td>
+                  <td className="px-4 py-2 whitespace-nowrap text-slate-900 dark:text-slate-100">{formatMoney(s.amount)}</td>
+                </tr>
+              ))}
+              {sales.rows.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-6 text-center text-slate-600 dark:text-slate-300">
+                    No sales recorded in this period.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {totalPages > 1 && (
+          <div className="mt-3 flex items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
+            {page > 1 && <Link href={pageLink(page - 1)}>← Newer</Link>}
+            <span>
+              Page {page} of {totalPages}
+            </span>
+            {page < totalPages && <Link href={pageLink(page + 1)}>Older →</Link>}
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Today">
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Today&apos;s calling</h2>
+        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          {kpiCards.map((c) => {
+            const body = (
+              <>
+                <p className="text-sm text-slate-600 dark:text-slate-300">{c.label}</p>
+                <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{c.value}</p>
+              </>
+            );
+            const className = `rounded-xl border p-5 shadow-sm ${
+              c.highlight ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950" : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            } ${c.href ? "transition hover:shadow-md hover:border-slate-300 dark:hover:border-slate-500" : ""}`;
+            return c.href ? (
+              <Link key={c.label} href={c.href} className={className}>
+                {body}
+              </Link>
+            ) : (
+              <div key={c.label} className={className}>
+                {body}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section aria-label="Customer health">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Customer health</h2>
         <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
           {health.segments.map((s) => (
@@ -96,12 +230,12 @@ async function AdminDashboard() {
               <p className="mt-1 text-xl font-semibold text-slate-900 dark:text-slate-100">{s.count}</p>
             </div>
           ))}
-          <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950 p-4 shadow-sm">
-            <p className="text-xs text-red-600 dark:text-red-400">Blacklisted</p>
+          <Link href="/admin/blacklist" className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950 p-4 shadow-sm transition hover:shadow-md">
+            <p className="text-xs text-red-600 dark:text-red-400">Blacklisted (see the list)</p>
             <p className="mt-1 text-xl font-semibold text-red-700 dark:text-red-300">{health.blacklisted}</p>
-          </div>
+          </Link>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

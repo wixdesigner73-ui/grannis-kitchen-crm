@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -108,7 +108,11 @@ describe("every admin page and area layout checks the permission", () => {
   it("the screens that existed before the four roles are OWNER-only (legacyAdmin.area, or shopify.manage)", () => {
     // The pages with their own permission (the home, and the screens built for the Manager too).
     const ownPermission: Record<string, string> = {
-      "app/admin/page.tsx": "admin.area",
+      "app/admin/page.tsx": "dashboard.view",
+      "app/admin/callbacks/page.tsx": "callbacks.viewAll",
+      "app/admin/blacklist/page.tsx": "blacklist.view",
+      "app/admin/sales/page.tsx": "sales.recordForAgent", // T-TEAM D (checked as soon as the screen exists)
+      "app/admin/sales/new/page.tsx": "sales.recordForAgent",
       "app/admin/users/page.tsx": "users.view",
       "app/admin/business-settings/page.tsx": "settings.rules",
       "app/admin/uploads/page.tsx": "reports.upload",
@@ -121,6 +125,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/whatsapp/exclusions/page.tsx": "whatsapp.exclusions",
     };
     for (const [page, permission] of Object.entries(ownPermission)) {
+      if (!existsSync(path.join(SRC, page))) continue;
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
     }
     const ownerOnlyPages = adminPages.filter((f) => !(rel(f) in ownPermission));
