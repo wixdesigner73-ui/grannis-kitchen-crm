@@ -42,8 +42,8 @@ type EligibleCustomer = {
 export function categorizeCustomer(customer: Pick<EligibleCustomer, "segment" | "currentStatusKey">): string {
   if (customer.segment === "Dormant" || customer.segment === "Lost") return "DORMANT_REACTIVATION";
   if (customer.currentStatusKey === "FOLLOW_UP") return "FOLLOW_UP";
-  if (customer.currentStatusKey === "NO_ANSWER") return "NO_ANSWER";
-  if (customer.currentStatusKey === "BUSY") return "BUSY";
+  if (customer.currentStatusKey === "NO_ANSWER" || customer.currentStatusKey === "POWER_OFF") return "NO_ANSWER";
+  if (customer.currentStatusKey === "BUSY" || customer.currentStatusKey === "CALL_DROPPED") return "BUSY";
   if (customer.currentStatusKey === "ALREADY_USING") return "ALREADY_USING";
   if (customer.currentStatusKey === "DETAILS_ON_WHATSAPP") return "WHATSAPP_DETAILS";
   if (customer.currentStatusKey === "ORDER_FROM_WEBSITE") return "WEBSITE_ORDER_OPPORTUNITY";

@@ -9,6 +9,7 @@
 import { isDueForReorder } from "@/lib/eligibility/due";
 import type { Channel, EligibilityConfig, EligibilityInput, EligibilityResult, Group, OrderFact, Reason } from "@/lib/eligibility/types";
 import { STOP_REASON_LABELS } from "@/lib/rules/types";
+import { isNoAnswerKey } from "@/lib/team/dispositions";
 import { addCalendarDays, daysBetweenDateKeys, karachiDateKey, type DateKey } from "@/lib/time";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -93,7 +94,7 @@ export function evaluateEligibility(input: EligibilityInput, config: Eligibility
 
   // 5. called recently: only calls that connected
   const connected = input.calls
-    .filter((c) => !c.voided && (c.result ? c.result === "CONNECTED" : c.outcomeKey !== "NO_ANSWER" && c.outcomeKey !== "BUSY"))
+    .filter((c) => !c.voided && (c.result ? c.result === "CONNECTED" : !isNoAnswerKey(c.outcomeKey) && c.outcomeKey !== "BUSY"))
     .sort((a, b) => b.at.getTime() - a.at.getTime())[0];
   if (connected && now.getTime() - connected.at.getTime() < config.recentlyCalledDays * 86_400_000) {
     const until = addCalendarDays(karachiDateKey(connected.at), config.recentlyCalledDays);

@@ -10,6 +10,8 @@ import { applySwitchOnSync, previewSwitchOn, ruleFromRow } from "@/lib/rules/db"
 import { defaultsHash, switchHash } from "@/lib/rules/hashes";
 import { RETRY_MODES, RULE_FIELD_NAMES, type RuleFields } from "@/lib/rules/types";
 import { isSwitchOn, setSetting } from "@/lib/settings/store";
+import { planTeamDispositions } from "@/lib/team/dispositions";
+import { teamDispositionsHash } from "@/lib/team/dispositions-hash";
 import { idField } from "@/lib/validation";
 
 export type RuleState = { error?: string; success?: string } | undefined;
@@ -118,4 +120,28 @@ export async function turnOnRulesAction(_state: RuleState, formData: FormData): 
   );
   revalidatePath("/admin/disposition-rules");
   redirect(`/admin/disposition-rules?notice=on&rules=${result.rulesToInsert.length}&entries=${result.entriesToInsert.length}`);
+}
+
+// Adds Power Off, Call Dropped During Conversation and Already Called (T-TEAM C), after the person has seen what will be added.
+// Only the rows that are missing are inserted; an existing row is never touched. They work with the new rules OFF (they copy
+// the old-style values of No Answer and Busy) and are in the agreed defaults for when the rules are ON. Each row is audited.
+export async function addTeamDispositionsAction(_state: RuleState, formData: FormData): Promise<RuleState> {
+  const session = await requirePermission("settings.rules");
+  const existing = await prisma.statusRule.findMany({ select: { key: true, recontactDays: true, isCallingEligible: true, isBlacklist: true } });
+  const plan = planTeamDispositions(existing);
+  if (formData.get("previewHash") !== teamDispositionsHash(plan)) return { error: "The rules changed since you looked at the preview. Reload the page and check again." };
+  if (plan.toInsert.length === 0) return { success: "The three new dispositions are already there." };
+
+  await prisma.$transaction(async (tx) => {
+    for (const row of plan.toInsert) {
+      await tx.statusRule.create({ data: row });
+      await writeAudit(tx, {
+        actorId: session.user.id, action: "DISPOSITION_RULE_ADDED", targetType: "StatusRule", targetId: row.key,
+        after: { label: row.label, recontactDays: row.recontactDays, isCallingEligible: row.isCallingEligible, retryMode: row.retryMode, retryAfterMinutes: row.retryAfterMinutes, pauseWorkingDays: row.pauseWorkingDays },
+      });
+    }
+  });
+  revalidatePath("/admin/disposition-rules");
+  revalidatePath("/agent");
+  redirect(`/admin/disposition-rules?notice=team&n=${plan.toInsert.length}`);
 }

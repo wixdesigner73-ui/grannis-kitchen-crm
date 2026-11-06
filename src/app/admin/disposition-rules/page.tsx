@@ -7,6 +7,9 @@ import { previewSwitchOn, ruleFromRow } from "@/lib/rules/db";
 import { defaultsHash, switchHash } from "@/lib/rules/hashes";
 import { STOP_REASON_LABELS } from "@/lib/rules/types";
 import { ApplyDefaultsForm, RuleForm, TurnOnRulesForm } from "@/components/disposition-rule-forms";
+import { AddTeamDispositionsForm } from "@/components/team-disposition-form";
+import { planTeamDispositions, TEAM_DISPOSITIONS } from "@/lib/team/dispositions";
+import { teamDispositionsHash } from "@/lib/team/dispositions-hash";
 
 // What happens after each call outcome (requirements 5.1 and 5.4). The Owner and the Manager can change every rule and
 // apply the agreed defaults after seeing exactly what changes; only the Owner turns the new rules on, after seeing what
@@ -26,6 +29,7 @@ export default async function DispositionRulesPage({ searchParams }: { searchPar
   const q = await searchParams;
   const notice =
     q.notice === "defaults" ? `${whole(q.n)} rule${whole(q.n) === 1 ? "" : "s"} set to the agreed values.`
+    : q.notice === "team" ? `${whole(q.n)} new disposition${whole(q.n) === 1 ? "" : "s"} added. Agents can pick ${whole(q.n) === 1 ? "it" : "them"} on the call screen now.`
     : q.notice === "on" ? `The new rules are on. ${whole(q.rules)} rule${whole(q.rules) === 1 ? "" : "s"} added, ${whole(q.entries)} customer${whole(q.entries) === 1 ? "" : "s"} added to the Stop list.`
     : null;
 
@@ -33,6 +37,7 @@ export default async function DispositionRulesPage({ searchParams }: { searchPar
   const preview = defaultsPreview(rows.map(ruleFromRow));
   const changed = preview.filter(hasChanges);
   const isOwner = can(session.user.effectiveRole, "switches.manage");
+  const teamPlan = planTeamDispositions(rows);
   const switchPreview = rulesOn ? null : await previewSwitchOn(prisma);
   const card = "rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm space-y-3";
 
@@ -72,6 +77,22 @@ export default async function DispositionRulesPage({ searchParams }: { searchPar
               </div>
             )}
             {isOwner && switchPreview ? <TurnOnRulesForm hash={switchHash(switchPreview)} /> : <p className="text-xs text-slate-500 dark:text-slate-400">Only the Owner can turn the new rules on.</p>}
+          </>
+        )}
+      </section>
+
+      <section className={card}>
+        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">New dispositions: Power Off, Call Dropped During Conversation, Already Called</h2>
+        {teamPlan.toInsert.length === 0 ? (
+          <p className="text-sm text-slate-600 dark:text-slate-300">All three are already on the call screen.</p>
+        ) : (
+          <>
+            <p className="max-w-3xl text-sm text-slate-700 dark:text-slate-200">
+              Pressing the button adds {teamPlan.toInsert.map((r) => r.label).join(", ")} to the outcomes agents can choose. Nothing existing is changed.
+              While the new rules are off, Power Off behaves like No Answer and Call Dropped like Busy (they copy those two outcomes’ current recontact days); Already Called waits {TEAM_DISPOSITIONS[2].rule.pauseWorkingDays} days.
+              When the new rules are on, they follow the rules shown for each outcome below.
+            </p>
+            <AddTeamDispositionsForm hash={teamDispositionsHash(teamPlan)} count={teamPlan.toInsert.length} />
           </>
         )}
       </section>
