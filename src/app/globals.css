@@ -20,3 +20,34 @@
 body {
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Stable layout (T-AGENT): table headings stay visible under the sticky menu bar. The rounded table boxes use
+   overflow-hidden, which would stop a heading from sticking, so inside <main> they clip instead (same look, no scroll box). */
+main .overflow-hidden {
+  overflow: clip;
+}
+main table thead th {
+  position: sticky;
+  top: var(--shell-h, 0px);
+  z-index: 10;
+  background-color: #f8fafc;
+}
+:root.dark main table thead th {
+  background-color: #0f172a;
+}
+/* A table inside a sideways-scroll box cannot stick to the page, so its headings stay in place there. */
+main .overflow-x-auto table thead th {
+  position: static;
+}
+/* Team Analytics: clips (headings stick) on a laptop and wider; scrolls sideways below that. */
+.table-fit {
+  overflow: clip;
+}
+@media (max-width: 1279px) {
+  .table-fit {
+    overflow-x: auto;
+  }
+  main .table-fit table thead th {
+    position: static;
+  }
+}

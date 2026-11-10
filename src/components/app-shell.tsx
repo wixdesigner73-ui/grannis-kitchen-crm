@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { logout } from "@/lib/actions/auth";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { ShellOffset } from "@/components/shell-offset";
 import { ROLE_LABELS, effectiveRole, type EffectiveRole } from "@/lib/permissions";
 import type { Role } from "@/generated/prisma/enums";
 
@@ -78,36 +79,38 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
-      <header className="border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-y-3 px-6 py-4">
-          <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
+      {/* The menu bar stays at the top while the page scrolls; table headings stick just below it (globals.css). */}
+      <header id="app-header" className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+        <ShellOffset targetId="app-header" />
+        <div className="mx-auto max-w-6xl px-6 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">Grannis Kitchen CRM</span>
-            <nav className="flex flex-wrap gap-x-4 gap-y-1">
-              {links.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
-                >
-                  {link.label}
-                </Link>
-              ))}
-            </nav>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <ThemeToggle />
+              <span className="text-sm text-slate-600 dark:text-slate-300">
+                {name} · {ROLE_LABELS[effective]}
+              </span>
+              <Link href="/account/password" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
+                Change password
+              </Link>
+              <form action={logout}>
+                <button type="submit" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
+                  Sign out
+                </button>
+              </form>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <ThemeToggle />
-            <span className="text-sm text-slate-600 dark:text-slate-300">
-              {name} · {ROLE_LABELS[effective]}
-            </span>
-            <Link href="/account/password" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
-              Change password
-            </Link>
-            <form action={logout}>
-              <button type="submit" className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100">
-                Sign out
-              </button>
-            </form>
-          </div>
+          <nav className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+            {links.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="text-sm text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                {link.label}
+              </Link>
+            ))}
+          </nav>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>

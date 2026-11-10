@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { dbDateToDateKey, karachiDayRange, todayDbDate } from "@/lib/time";
 import { NO_ANSWER_KEYS } from "@/lib/team/dispositions";
+import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 
 // Calls the agent really made: a sale a manager recorded for an agent (recordedById set) is not an attempt. Power Off
 // counts as no answer. Both are T-TEAM; with neither in use the numbers are exactly what they were.
@@ -61,13 +62,16 @@ export async function getAgentPerformance(date: Date = todayDbDate()) {
     orderBy: { name: "asc" },
   });
 
+  // Assigned and Used come from the same shared function as the dashboard and the agent's own page:
+  // assigned = the numbers the agent had that day (new and carried forward), used = those they called.
+  const dayUsed = await usedOfAssignedByAgent(prisma, agents.map((a) => a.id), dbDateToDateKey(date));
+
   // One agent at a time, not Promise.all(agents.map(...)) — that would fan
   // out 4 queries per agent all at once, which multiplies past the local
   // dev database's connection_limit=10 with more than two or three agents.
   const results = [];
   for (const agent of agents) {
-    const [assignedToday, attempted, connected, callLogsWithOrders] = await Promise.all([
-      prisma.dailyAssignment.count({ where: { agentId: agent.id, assignDate: date } }),
+    const [attempted, connected, callLogsWithOrders] = await Promise.all([
       prisma.callLog.count({ where: { ...ownCalls, agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd } } }),
       prisma.callLog.count({
         where: { ...ownCalls, agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { notIn: [...NO_ANSWER_KEYS] } },
@@ -87,7 +91,8 @@ export async function getAgentPerformance(date: Date = todayDbDate()) {
 
     results.push({
       agent,
-      assignedToday,
+      assigned: dayUsed.get(agent.id)?.assigned ?? 0,
+      used: dayUsed.get(agent.id)?.used ?? 0,
       attempted,
       connected,
       orders,
