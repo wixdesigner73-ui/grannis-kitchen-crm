@@ -4,23 +4,33 @@ import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { recordCallOutcome } from "@/lib/actions/calls";
 import { NEW_PRODUCT_SENTINEL } from "@/lib/constants";
 import { ProductCombobox, type ProductOption } from "@/components/product-combobox";
+import { indexForKey, shortcutFor } from "@/lib/workspace/keys";
 
 // The flags come from the disposition rules and are only set while RULES_MODE is ON (src/components/customer-profile-view.tsx).
 type StatusOption = { key: string; label: string; noteRequired?: boolean; reasonRequired?: boolean; callbackRequired?: boolean; stopsCustomer?: boolean };
 
 type OrderRow = { productId: string; quantity: number; newName: string; newPrice: string };
 
+// variant "buttons" is the call popup (WORKSPACE_MODE): large outcome buttons with number-key shortcuts, Enter to save,
+// "Same as last order", and onSaved so the popup can open the next customer. The default variant is unchanged.
 export function CallLogForm({
   customerId,
   statuses,
   products,
+  variant = "select",
+  lastOrderItems = [],
+  onSaved,
 }: {
   customerId: string;
   statuses: StatusOption[];
   products: ProductOption[];
+  variant?: "select" | "buttons";
+  lastOrderItems?: { productId: string; quantity: number }[];
+  onSaved?: () => void;
 }) {
   const [state, action, pending] = useActionState(recordCallOutcome, undefined);
-  const defaultOutcomeKey = statuses[0]?.key ?? "";
+  const buttons = variant === "buttons";
+  const defaultOutcomeKey = buttons ? "" : (statuses[0]?.key ?? "");
   const defaultRows: OrderRow[] = [{ productId: products[0]?.id ?? "", quantity: 1, newName: "", newPrice: "" }];
   const [outcomeKey, setOutcomeKey] = useState(defaultOutcomeKey);
   const [rows, setRows] = useState<OrderRow[]>(defaultRows);
@@ -55,8 +65,39 @@ export function CallLogForm({
     }
   }
   useEffect(() => {
-    if (state?.success) formRef.current?.reset();
+    if (state?.success) {
+      formRef.current?.reset();
+      onSaved?.();
+    }
+    // onSaved is a new function on every render of the popup; only a new result should trigger it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
+
+  // Popup only: number keys choose the outcome (not while typing in a field); Enter saves (a note box keeps Enter for a
+  // new line, Ctrl+Enter saves from there; a focused button keeps its own Enter).
+  useEffect(() => {
+    if (!buttons) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey) {
+        const t = (e.target as HTMLElement | null)?.tagName;
+        if (t === "BUTTON" || t === "A") return;
+        if (t === "TEXTAREA" && !e.ctrlKey) return;
+        e.preventDefault();
+        if (outcomeKey && !pending) formRef.current?.requestSubmit();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const index = indexForKey(e.key, statuses.length);
+      if (index !== null) {
+        e.preventDefault();
+        setOutcomeKey(statuses[index].key);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [buttons, statuses, outcomeKey, pending]);
 
   const isOrdered = outcomeKey === "ORDERED";
   const selected = statuses.find((s) => s.key === outcomeKey);
@@ -69,6 +110,38 @@ export function CallLogForm({
     >
       <input type="hidden" name="customerId" value={customerId} />
 
+      {buttons && (
+        <div>
+          <p id={outcomeId} className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            Outcome (press the number, then Enter to save)
+          </p>
+          <input type="hidden" name="outcomeKey" value={outcomeKey} />
+          <div role="radiogroup" aria-labelledby={outcomeId} className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {statuses.map((s, i) => {
+              const active = s.key === outcomeKey;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setOutcomeKey(s.key)}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-3 text-left text-sm font-medium ${
+                    active
+                      ? "border-slate-900 dark:border-slate-200 bg-slate-900 dark:bg-slate-200 text-white dark:text-slate-900"
+                      : "border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700"
+                  }`}
+                >
+                  <span className="rounded bg-slate-200 dark:bg-slate-600 px-1.5 text-xs text-slate-800 dark:text-slate-100">{shortcutFor(i) ?? " "}</span>
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!buttons && (
       <div>
         <label htmlFor={outcomeId} className="block text-xs font-medium text-slate-600 dark:text-slate-300">
           Outcome
@@ -87,6 +160,7 @@ export function CallLogForm({
           ))}
         </select>
       </div>
+      )}
 
       {selected?.reasonRequired && (
         <div>
@@ -177,7 +251,18 @@ export function CallLogForm({
 
       {isOrdered && (
         <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-3">
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Order items</p>
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">Order items</p>
+            {lastOrderItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setRows(lastOrderItems.map((i) => ({ productId: i.productId, quantity: i.quantity, newName: "", newPrice: "" })))}
+                className="rounded-md border border-slate-300 dark:border-slate-600 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+              >
+                Same as last order
+              </button>
+            )}
+          </div>
           {rows.map((row, i) => {
             const isNew = row.productId === NEW_PRODUCT_SENTINEL;
             return (
@@ -282,7 +367,7 @@ export function CallLogForm({
 
       <button
         type="submit"
-        disabled={pending}
+        disabled={pending || (buttons && !outcomeKey)}
         className="rounded-md bg-slate-900 dark:bg-slate-200 px-4 py-2 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-300 disabled:opacity-60"
       >
         {pending ? "Saving…" : "Log call"}

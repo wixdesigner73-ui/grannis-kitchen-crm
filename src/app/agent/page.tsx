@@ -9,6 +9,8 @@ import { isSwitchOn } from "@/lib/settings/store";
 import { planCarry } from "@/lib/team/carry-db";
 import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
+import { CallWorkspace } from "@/components/call-workspace";
+import { buildQueue } from "@/lib/workspace/db";
 
 const customerSelect = {
   id: true,
@@ -21,6 +23,7 @@ const customerSelect = {
   totalOrders: true,
   lifetimeValue: true,
   averageOrderValue: true,
+  averageReorderDays: true,
   lastCallOutcome: true,
   nextContactDate: true,
   orders: { where: { voidedAt: null }, select: { items: { select: { quantity: true, product: { select: { name: true } } } } } },
@@ -51,7 +54,7 @@ export default async function AgentQueuePage({
 
   const statusFilter = status ? { customer: { currentStatusKey: status } } : {};
 
-  const [statusRules, todayQueueCount, completedList, carryForwardAll, todayQueue, carryOn] = await Promise.all([
+  const [statusRules, todayQueueCount, completedList, carryForwardAll, todayQueue, carryOn, workspaceOn, rulesOn] = await Promise.all([
     prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.dailyAssignment.count({ where: { agentId, status: "PENDING", assignDate } }),
     // the numbers worked today move here, out of the queue
@@ -71,6 +74,8 @@ export default async function AgentQueuePage({
       orderBy: { customer: { priorityScore: "desc" } },
     }),
     isSwitchOn("CARRY_FORWARD_MODE", prisma),
+    isSwitchOn("WORKSPACE_MODE", prisma),
+    isSwitchOn("RULES_MODE", prisma),
   ]);
 
   // Carried-forward numbers: with the carry switch ON, a number that is no longer allowed (ordered since, blacklisted, paused,
@@ -92,6 +97,14 @@ export default async function AgentQueuePage({
   const used = Math.min(day.used, assigned);
   const remaining = todayQueueCount + carryForwardCount;
   const completionRate = assigned > 0 ? Math.round((used / assigned) * 100) : 0;
+
+  // WORKSPACE_MODE ON: the list opens a call popup instead of the cards. OFF (the default): the cards below, as always.
+  const workspace = workspaceOn
+    ? {
+        entries: await buildQueue(prisma, { agentId, now, carried: carryForward, today: todayQueue, statusKey: status || undefined }),
+        products: (await prisma.product.findMany({ orderBy: { name: "asc" } })).map((p) => ({ id: p.id, name: p.name, price: Number(p.price) })),
+      }
+    : null;
 
   return (
     <div className="space-y-8">
@@ -127,7 +140,19 @@ export default async function AgentQueuePage({
         )}
       </form>
 
-      {carryForward.length > 0 && (
+      {workspace && (
+        <CallWorkspace
+          entries={workspace.entries}
+          products={workspace.products}
+          statuses={statusRules.map((r) =>
+            rulesOn
+              ? { key: r.key, label: r.label, noteRequired: r.noteRequired, reasonRequired: r.reasonRequired, callbackRequired: r.callbackRequired, stopsCustomer: r.stopReason !== null }
+              : { key: r.key, label: r.label }
+          )}
+        />
+      )}
+
+      {!workspace && carryForward.length > 0 && (
         <div>
           <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Carried forward ({carryForward.length})</h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Leads left over from a previous day — work these first.</p>
@@ -146,6 +171,7 @@ export default async function AgentQueuePage({
         </div>
       )}
 
+      {!workspace && (
       <div>
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Today&apos;s queue ({todayQueue.length} shown)</h2>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -169,6 +195,7 @@ export default async function AgentQueuePage({
           )}
         </div>
       </div>
+      )}
 
       <div>
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Completed today ({completedList.length})</h2>
