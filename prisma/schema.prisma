@@ -630,6 +630,8 @@ model DailyAssignment {
   completedAt  DateTime?
   // T-TEAM: why a PENDING assignment ended without a call (CARRY_LIMIT | NO_LONGER_ELIGIBLE | AGENT_DEACTIVATED). Null otherwise.
   endReason    String?
+  // T-AGENT: set when the agent pressed "Skip for now"; the number goes to the bottom of that day's list.
+  skippedAt    DateTime?
 
   createdAt DateTime @default(now())
 
