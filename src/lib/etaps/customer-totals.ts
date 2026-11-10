@@ -20,7 +20,7 @@ export async function loadOrderRowsByCustomer(db: Db, customerIds: readonly stri
   const out = new Map<string, OrderRowForTotals[]>();
   for (const ids of chunksOf(customerIds, CHUNK)) {
     const rows = await db.order.findMany({
-      where: { customerId: { in: ids } },
+      where: { customerId: { in: ids }, voidedAt: null },
       select: {
         id: true, customerId: true, orderDate: true, totalAmount: true, invoiceNo: true, state: true, deliveryStatus: true,
         source: true, isSynthetic: true, isTest: true, isReplacement: true, deliveredAt: true, supersededById: true,

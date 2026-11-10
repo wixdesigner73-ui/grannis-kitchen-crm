@@ -17,7 +17,7 @@ export async function recomputeCustomerAggregates(tx: Prisma.TransactionClient, 
   }
 
   const orders = await tx.order.findMany({
-    where: { customerId },
+    where: { customerId, voidedAt: null }, // a voided order (T-CORRECT) no longer counts
     orderBy: { orderDate: "asc" },
     select: { orderDate: true, totalAmount: true, deliveryStatus: true },
   });

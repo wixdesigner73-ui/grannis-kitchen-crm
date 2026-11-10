@@ -30,7 +30,7 @@ export async function findWhatsappCandidates(db: Db, now: Date): Promise<Candida
   const config = await loadEligibilityConfig(db);
   const today = karachiDateKey(now);
   const pool = await db.customer.findMany({
-    where: { phoneE164: { not: null }, phoneStatus: "VALID", blacklisted: false, orders: { some: { isTest: false, supersededById: null } } },
+    where: { phoneE164: { not: null }, phoneStatus: "VALID", blacklisted: false, orders: { some: { isTest: false, supersededById: null, voidedAt: null } } },
     select: { id: true },
     orderBy: { id: "asc" },
   });
@@ -64,7 +64,7 @@ export async function lastProducts(db: Db, customerIds: readonly string[]): Prom
   for (let i = 0; i < customerIds.length; i += 1000) {
     const ids = customerIds.slice(i, i + 1000);
     const orders = await db.order.findMany({
-      where: { customerId: { in: ids }, isTest: false, isReplacement: false, isSynthetic: false, supersededById: null, state: { notIn: ["CANCELLED", "RETURNED"] } },
+      where: { customerId: { in: ids }, isTest: false, isReplacement: false, isSynthetic: false, supersededById: null, voidedAt: null, state: { notIn: ["CANCELLED", "RETURNED"] } },
       select: { customerId: true, productsText: true, items: { select: { product: { select: { name: true } } }, take: 1 } },
       orderBy: { orderDate: "desc" },
     });
@@ -184,7 +184,7 @@ export async function batchResults(db: Db, batch: { id: string; sentAt: Date }, 
   const orders: CreditOrder[] = [];
   for (let i = 0; i < ids.length; i += 1000) {
     const rows = await db.order.findMany({
-      where: { customerId: { in: ids.slice(i, i + 1000) }, supersededById: null, isTest: false, orderDate: { gt: batch.sentAt, lte: end } },
+      where: { customerId: { in: ids.slice(i, i + 1000) }, supersededById: null, isTest: false, voidedAt: null, orderDate: { gt: batch.sentAt, lte: end } },
       select: { customerId: true, orderDate: true, totalAmount: true, channel: true, state: true, invoiceNo: true, deliveryStatus: true, isReplacement: true, isSynthetic: true, source: true },
     });
     for (const o of rows) {

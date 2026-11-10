@@ -15,7 +15,7 @@ export default async function MyAnalyticsPage() {
     prisma.callLog.count({ where: { agentId, recordedById: null } }),
     prisma.callLog.count({ where: { agentId, recordedById: null, outcomeKey: { notIn: [...NO_ANSWER_KEYS] } } }),
     prisma.callLog.findMany({
-      where: { agentId, resultingOrderId: { not: null } },
+      where: { agentId, resultingOrder: { is: { voidedAt: null } } },
       select: { recordedById: true, resultingOrder: { select: { totalAmount: true } } },
     }),
   ]);

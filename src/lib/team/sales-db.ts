@@ -11,7 +11,7 @@ export const SALES_PAGE_SIZE = 50;
 
 export type Period = { start: Date; end: Date };
 
-const inPeriod = (p: Period): Prisma.CallLogWhereInput => ({ outcomeKey: "ORDERED", resultingOrderId: { not: null }, createdAt: { gte: p.start, lt: p.end } });
+const inPeriod = (p: Period): Prisma.CallLogWhereInput => ({ outcomeKey: "ORDERED", resultingOrder: { is: { voidedAt: null } }, createdAt: { gte: p.start, lt: p.end } });
 
 // One light row per sale: enough to total and to group by agent, whatever the volume.
 export async function claimedSaleLines(db: Db, period: Period): Promise<SaleLine[]> {

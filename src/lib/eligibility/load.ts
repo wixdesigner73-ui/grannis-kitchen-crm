@@ -46,7 +46,7 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
     const [stop, orders, calls, tests, agentList, excluded, sent, inBatch] = await Promise.all([
       db.stopListEntry.findMany({ where: { customerId: { in: ids }, clearedAt: null }, select: { customerId: true, reason: true, addedAt: true, note: true }, orderBy: { addedAt: "asc" } }),
       db.order.findMany({
-        where: { customerId: { in: ids }, supersededById: null, isTest: false },
+        where: { customerId: { in: ids }, supersededById: null, isTest: false, voidedAt: null },
         select: { id: true, customerId: true, orderDate: true, state: true, isReplacement: true, isSynthetic: true, source: true, deliveredAt: true, totalAmount: true, channel: true, invoiceNo: true, deliveryStatus: true },
         orderBy: { orderDate: "desc" },
       }),
@@ -127,7 +127,7 @@ export async function loadMedianReorderGap(db: Db): Promise<{ medianDays: number
   const rows = await db.$queryRaw<{ median: number | null; gaps: bigint; customers: bigint }[]>`
     WITH o AS (
       SELECT "customerId", "orderDate" FROM "Order"
-      WHERE "supersededById" IS NULL AND NOT "isTest" AND NOT "isReplacement" AND "source" <> 'SEED'
+      WHERE "supersededById" IS NULL AND "voidedAt" IS NULL AND NOT "isTest" AND NOT "isReplacement" AND "source" <> 'SEED'
         AND "state" NOT IN ('CANCELLED', 'RETURNED')
         AND upper("deliveryStatus") NOT LIKE '%CANCEL%' AND upper("deliveryStatus") NOT LIKE '%RETURN%'
     ), g AS (

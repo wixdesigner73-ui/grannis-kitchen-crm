@@ -26,7 +26,7 @@ export async function getCampaignPerformance(campaignId: string, since: Date) {
       FROM "CampaignMember" cm
       JOIN "CallLog" cl ON cl."customerId" = cm."customerId"
       JOIN "Order" o ON o.id = cl."resultingOrderId"
-      WHERE cm."campaignId" = ${campaignId} AND cl."createdAt" >= ${since} AND cl."resultingOrderId" IS NOT NULL
+      WHERE cm."campaignId" = ${campaignId} AND cl."createdAt" >= ${since} AND cl."resultingOrderId" IS NOT NULL AND o."voidedAt" IS NULL
     `,
   ]);
 

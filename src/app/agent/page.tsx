@@ -23,7 +23,7 @@ const customerSelect = {
   averageOrderValue: true,
   lastCallOutcome: true,
   nextContactDate: true,
-  orders: { select: { items: { select: { quantity: true, product: { select: { name: true } } } } } },
+  orders: { where: { voidedAt: null }, select: { items: { select: { quantity: true, product: { select: { name: true } } } } } },
 } as const;
 
 function purchaseHistory(orders: { items: { quantity: number; product: { name: string } }[] }[]): PurchaseHistory {

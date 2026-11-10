@@ -18,7 +18,7 @@ export async function getDailyKpis(date: Date = todayDbDate()) {
     prisma.callLog.count({ where: { ...ownCalls, createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { notIn: [...NO_ANSWER_KEYS] } } }),
     prisma.callLog.count({ where: { ...ownCalls, createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { in: [...NO_ANSWER_KEYS] } } }),
     prisma.callLog.findMany({
-      where: { createdAt: { gte: dayStart, lt: dayEnd }, resultingOrderId: { not: null } },
+      where: { createdAt: { gte: dayStart, lt: dayEnd }, resultingOrder: { is: { voidedAt: null } } },
       select: { recordedById: true, resultingOrder: { select: { totalAmount: true } } },
     }),
     prisma.callback.count({ where: { completed: false, dueDate: { gte: dayStart, lt: dayEnd } } }),
@@ -73,7 +73,7 @@ export async function getAgentPerformance(date: Date = todayDbDate()) {
         where: { ...ownCalls, agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, outcomeKey: { notIn: [...NO_ANSWER_KEYS] } },
       }),
       prisma.callLog.findMany({
-        where: { agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, resultingOrderId: { not: null } },
+        where: { agentId: agent.id, createdAt: { gte: dayStart, lt: dayEnd }, resultingOrder: { is: { voidedAt: null } } },
         select: { recordedById: true, resultingOrder: { select: { totalAmount: true } } },
       }),
     ]);

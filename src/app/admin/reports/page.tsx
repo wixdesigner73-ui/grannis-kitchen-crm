@@ -23,7 +23,7 @@ export default async function ReportsPage() {
     prisma.$queryRaw<RevenueRow[]>`
       SELECT u.name AS label, u.id AS "agentId", COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"), 0)::float AS revenue
       FROM "CallLog" cl
-      JOIN "Order" o ON o.id = cl."resultingOrderId"
+      JOIN "Order" o ON o.id = cl."resultingOrderId" AND o."voidedAt" IS NULL
       JOIN "User" u ON u.id = cl."agentId"
       GROUP BY u.name, u.id
       ORDER BY revenue DESC
@@ -32,6 +32,7 @@ export default async function ReportsPage() {
       SELECT COALESCE(c.segment, 'Unscored') AS label, COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"), 0)::float AS revenue
       FROM "Order" o
       JOIN "Customer" c ON c.id = o."customerId"
+      WHERE o."voidedAt" IS NULL
       GROUP BY COALESCE(c.segment, 'Unscored')
       ORDER BY revenue DESC
     `,
@@ -39,6 +40,7 @@ export default async function ReportsPage() {
       SELECT p.name AS product, SUM(oi.quantity)::int AS quantity, SUM(oi.quantity * oi."unitPrice")::float AS revenue
       FROM "OrderItem" oi
       JOIN "Product" p ON p.id = oi."productId"
+      JOIN "Order" o ON o.id = oi."orderId" AND o."voidedAt" IS NULL
       GROUP BY p.name
       ORDER BY revenue DESC
       LIMIT 10
@@ -47,7 +49,7 @@ export default async function ReportsPage() {
       SELECT to_char(date_trunc('day', (o."orderDate" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD') AS day,
              COALESCE(SUM(o."totalAmount"), 0)::float AS revenue
       FROM "Order" o
-      WHERE o."orderDate" >= ${startOfKarachiDay(addCalendarDays(todayDateKey(), -13))}
+      WHERE o."voidedAt" IS NULL AND o."orderDate" >= ${startOfKarachiDay(addCalendarDays(todayDateKey(), -13))}
       GROUP BY day
       ORDER BY day
     `,
