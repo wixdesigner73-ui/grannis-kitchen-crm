@@ -10,11 +10,13 @@ const field = "mt-1 w-full rounded-md border border-slate-300 dark:border-slate-
 
 // The form a manager uses to record a sale for an agent: products, the agent who gets the credit, and the required note.
 export function TeamSaleForm({
+  correctCallId = null,
   customerId,
   agents,
   defaultAgentId,
   products,
 }: {
+  correctCallId?: string | null; // set when this sale corrects an agent's call: the agent cannot be changed
   customerId: string;
   agents: { id: string; name: string; inactive: boolean }[];
   defaultAgentId: string | null;
@@ -27,12 +29,14 @@ export function TeamSaleForm({
   return (
     <form action={action} className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm">
       <input type="hidden" name="customerId" value={customerId} />
+      {correctCallId && <input type="hidden" name="correctCallId" value={correctCallId} />}
+      {correctCallId && <input type="hidden" name="agentId" value={defaultAgentId ?? ""} />}
 
       <div>
         <label htmlFor="agentId" className="block text-xs font-medium text-slate-600 dark:text-slate-300">
           Credit the sale to
         </label>
-        <select id="agentId" name="agentId" defaultValue={defaultAgentId ?? ""} required className={field}>
+        <select id="agentId" name={correctCallId ? undefined : "agentId"} defaultValue={defaultAgentId ?? ""} required disabled={!!correctCallId} className={field}>
           <option value="" disabled>
             Choose an agent
           </option>

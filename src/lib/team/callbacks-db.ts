@@ -15,6 +15,7 @@ export type CallbackRow = {
   customerName: string;
   customerPhone: string;
   agentName: string | null;
+  sourceCall: { id: string; outcomeKey: string } | null; // the call that created it, for "Correct disposition"
 };
 
 export type CallbackSections = {
@@ -30,9 +31,9 @@ export async function openCallbacks(db: Db, filter: { agent?: string | null }, n
   const { start, end } = karachiDayRangeOf(now);
   const agentWhere: Prisma.CallbackWhereInput = filter.agent === UNASSIGNED ? { agentId: null } : filter.agent ? { agentId: filter.agent } : {};
   const base: Prisma.CallbackWhereInput = { completed: false, ...agentWhere };
-  const select = { id: true, dueDate: true, customer: { select: { id: true, name: true, phone: true } }, agent: { select: { name: true } } } as const;
-  const shape = (rows: { id: string; dueDate: Date; customer: { id: string; name: string; phone: string }; agent: { name: string } | null }[]): CallbackRow[] =>
-    rows.map((r) => ({ id: r.id, dueDate: r.dueDate, customerId: r.customer.id, customerName: r.customer.name, customerPhone: r.customer.phone, agentName: r.agent?.name ?? null }));
+  const select = { id: true, dueDate: true, customer: { select: { id: true, name: true, phone: true } }, agent: { select: { name: true } }, sourceCallLog: { select: { id: true, outcomeKey: true } } } as const;
+  const shape = (rows: { id: string; dueDate: Date; customer: { id: string; name: string; phone: string }; agent: { name: string } | null; sourceCallLog: { id: string; outcomeKey: string } | null }[]): CallbackRow[] =>
+    rows.map((r) => ({ id: r.id, dueDate: r.dueDate, customerId: r.customer.id, customerName: r.customer.name, customerPhone: r.customer.phone, agentName: r.agent?.name ?? null, sourceCall: r.sourceCallLog }));
 
   const where = {
     overdue: { ...base, dueDate: { lt: start } },

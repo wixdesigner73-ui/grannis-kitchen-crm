@@ -28,6 +28,7 @@ const MANAGER_LINKS = [
   { href: "/admin/callbacks", label: "Callbacks" },
   { href: "/admin/blacklist", label: "Blacklisted" },
   { href: "/admin/sales", label: "Record a sale" },
+  { href: "/admin/reports/calls", label: "Call Activity" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/business-settings", label: "Business settings" },
 ];

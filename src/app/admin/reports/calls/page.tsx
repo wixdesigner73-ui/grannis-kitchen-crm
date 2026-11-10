@@ -2,7 +2,10 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { ThemedSelect } from "@/components/themed-select";
 import { getCallActivity, CALL_ACTIVITY_PAGE_SIZE, type DateRangeKey } from "@/lib/call-activity";
-import { requirePermission } from "@/lib/dal";
+import { hasPermission, requirePermission } from "@/lib/dal";
+import { CorrectDispositionForm } from "@/components/correct-disposition-form";
+import { CorrectionNote } from "@/components/correction-note";
+import { correctionStatuses, latestCallIdOf } from "@/lib/correction/db";
 
 const RANGE_OPTIONS: { value: DateRangeKey; label: string }[] = [
   { value: "today", label: "Today" },
@@ -18,10 +21,11 @@ function formatDateTime(d: Date) {
 export default async function CallActivityPage({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string; from?: string; to?: string; agentId?: string; outcome?: string; page?: string }>;
+  searchParams: Promise<{ range?: string; from?: string; to?: string; agentId?: string; outcome?: string; page?: string; notice?: string }>;
 }) {
-  await requirePermission("legacyAdmin.area"); // Owner only until T4b
-  const { range: rangeParam, from, to, agentId, outcome, page: pageParam } = await searchParams;
+  await requirePermission("callActivity.view"); // Owner and Manager (T-CORRECT)
+  const canCorrect = !!(await hasPermission("calls.correct"));
+  const { range: rangeParam, from, to, agentId, outcome, page: pageParam, notice } = await searchParams;
   const range: DateRangeKey = (["today", "yesterday", "7d", "custom"] as readonly DateRangeKey[]).includes(rangeParam as DateRangeKey)
     ? (rangeParam as DateRangeKey)
     : "today";
@@ -30,8 +34,10 @@ export default async function CallActivityPage({
   const [{ total, rows }, agents, statusRules] = await Promise.all([
     getCallActivity({ range, from, to, agentId, outcome, page }),
     prisma.user.findMany({ where: { role: "AGENT" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" }, select: { key: true, label: true } }),
+    correctionStatuses(prisma),
   ]);
+  const latestIds = canCorrect ? await latestCallIdOf(prisma, rows.map((r) => r.customer.id)) : new Set<string>();
+  const labelOf = (key: string | null) => (key ? (statusRules.find((s) => s.key === key)?.label ?? key) : null);
 
   const totalPages = Math.max(1, Math.ceil(total / CALL_ACTIVITY_PAGE_SIZE));
   const outcomeLabel = outcome ? statusRules.find((s) => s.key === outcome)?.label : null;
@@ -57,6 +63,8 @@ export default async function CallActivityPage({
           {outcomeLabel ? `${total} "${outcomeLabel}" calls` : `${total} calls`} found
         </p>
       </div>
+
+      {notice === "corrected" && <p role="status" className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950 p-3 text-sm text-emerald-800 dark:text-emerald-200">The disposition was corrected.</p>}
 
       <form className="flex flex-wrap items-end gap-3" action="/admin/reports/calls">
         <div>
@@ -120,6 +128,7 @@ export default async function CallActivityPage({
               <th className="px-4 py-2 font-medium">Outcome</th>
               <th className="px-4 py-2 font-medium">Agent</th>
               <th className="px-4 py-2 font-medium">Date / Time</th>
+              {canCorrect && <th className="px-4 py-2 font-medium">Correction</th>}
             </tr>
           </thead>
           <tbody>
@@ -132,15 +141,29 @@ export default async function CallActivityPage({
                 </td>
                 <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{r.customer.phone}</td>
                 <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
-                  {statusRules.find((s) => s.key === r.outcomeKey)?.label ?? r.outcomeKey}
+                  {labelOf(r.outcomeKey)}
+                  <CorrectionNote correctedByName={r.correctedBy?.name} originalLabel={labelOf(r.originalOutcomeKey)} correctedAt={r.correctedAt} note={r.correctionNote} recordedByName={r.recordedBy?.name} voided={!!r.resultingOrder?.voidedAt} />
                 </td>
                 <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{r.agent.name}</td>
                 <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatDateTime(r.createdAt)}</td>
+                {canCorrect && (
+                  <td className="px-4 py-2">
+                    <CorrectDispositionForm
+                      callLogId={r.id}
+                      currentKey={r.outcomeKey}
+                      currentLabel={labelOf(r.outcomeKey) ?? r.outcomeKey}
+                      statuses={statusRules}
+                      orderAmountLabel={r.resultingOrder && !r.resultingOrder.voidedAt ? `Rs. ${Number(r.resultingOrder.totalAmount).toLocaleString("en-PK", { maximumFractionDigits: 0 })}` : null}
+                      returnTo={queryWithPage(page)}
+                      isLatestCall={latestIds.has(r.id)}
+                    />
+                  </td>
+                )}
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-slate-600 dark:text-slate-300">
+                <td colSpan={canCorrect ? 6 : 5} className="px-4 py-8 text-center text-slate-600 dark:text-slate-300">
                   No calls match these filters.
                 </td>
               </tr>

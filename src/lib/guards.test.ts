@@ -113,6 +113,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/blacklist/page.tsx": "blacklist.view",
       "app/admin/sales/page.tsx": "sales.recordForAgent", // T-TEAM D (checked as soon as the screen exists)
       "app/admin/sales/new/page.tsx": "sales.recordForAgent",
+      "app/admin/reports/calls/page.tsx": "callActivity.view", // T-CORRECT: the Manager corrects calls from here
       "app/admin/users/page.tsx": "users.view",
       "app/admin/business-settings/page.tsx": "settings.rules",
       "app/admin/uploads/page.tsx": "reports.upload",
@@ -129,7 +130,7 @@ describe("every admin page and area layout checks the permission", () => {
       expect(read(path.join(SRC, page)), page).toContain(`requirePermission("${permission}")`);
     }
     const ownerOnlyPages = adminPages.filter((f) => !(rel(f) in ownPermission));
-    expect(ownerOnlyPages.length).toBeGreaterThanOrEqual(12);
+    expect(ownerOnlyPages.length).toBeGreaterThanOrEqual(10); // sanity floor; Call Activity moved to callActivity.view (T-CORRECT)
     for (const file of ownerOnlyPages) {
       expect(read(file), rel(file)).toMatch(/requirePermission\("(legacyAdmin\.area|shopify\.manage)"\)/);
     }

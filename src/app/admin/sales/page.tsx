@@ -3,13 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/dal";
 import { formatKarachi } from "@/lib/time";
 import { formatItems } from "@/lib/team/revenue";
+import { can } from "@/lib/permissions";
+import { CorrectDispositionForm } from "@/components/correct-disposition-form";
+import { CorrectionNote } from "@/components/correction-note";
+import { correctionStatuses, latestCallIdOf } from "@/lib/correction/db";
 
 // Record a sale for an agent (Owner and Manager): find the customer, then record it on the next screen. Below, the sales
 // already recorded this way, so nothing is recorded twice by accident.
 export const dynamic = "force-dynamic";
 
 export default async function SalesForAgentsPage({ searchParams }: { searchParams: Promise<{ q?: string; notice?: string; to?: string }> }) {
-  await requirePermission("sales.recordForAgent");
+  const session = await requirePermission("sales.recordForAgent");
+  const canCorrect = can(session.user.effectiveRole, "calls.correct");
   const query = await searchParams;
   const q = (query.q ?? "").trim().slice(0, 60);
   // Phones are stored as typed ("0341-2482229") and as +92 numbers, so match the digits against the +92 form (without the leading 0 or 92).
@@ -31,14 +36,23 @@ export default async function SalesForAgentsPage({ searchParams }: { searchParam
       id: true,
       createdAt: true,
       notes: true,
+      outcomeKey: true,
+      originalOutcomeKey: true,
+      correctedAt: true,
+      correctionNote: true,
+      correctedBy: { select: { name: true } },
+      customerId: true,
       agent: { select: { name: true } },
       recordedBy: { select: { name: true } },
       customer: { select: { name: true, phone: true } },
-      resultingOrder: { select: { totalAmount: true, items: { select: { quantity: true, product: { select: { name: true } } } } } },
+      resultingOrder: { select: { totalAmount: true, voidedAt: true, items: { select: { quantity: true, product: { select: { name: true } } } } } },
     },
   });
+  const statuses = canCorrect ? await correctionStatuses(prisma) : [];
+  const latestIds = canCorrect ? await latestCallIdOf(prisma, recent.map((r) => r.customerId)) : new Set<string>();
+  const labelOf = (key: string | null) => (key ? (statuses.find((s) => s.key === key)?.label ?? key) : null);
   const th = "px-4 py-2 font-medium";
-  const notice = query.notice === "recorded" ? `Recorded. The sale counts for ${(query.to ?? "the agent").slice(0, 80)}.` : null;
+  const notice = query.notice === "recorded" ? `Recorded. The sale counts for ${(query.to ?? "the agent").slice(0, 80)}.` : query.notice === "corrected" ? "The disposition was corrected. A voided order no longer counts in revenue." : null;
 
   return (
     <div className="space-y-8">
@@ -122,6 +136,7 @@ export default async function SalesForAgentsPage({ searchParams }: { searchParam
                 <th className={th}>Products</th>
                 <th className={th}>Amount</th>
                 <th className={th}>Note</th>
+                {canCorrect && <th className={th}>Correction</th>}
               </tr>
             </thead>
             <tbody>
@@ -136,12 +151,20 @@ export default async function SalesForAgentsPage({ searchParams }: { searchParam
                   </td>
                   <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatItems(r.resultingOrder?.items.map((i) => ({ name: i.product.name, quantity: i.quantity })) ?? [])}</td>
                   <td className="px-4 py-2 whitespace-nowrap text-slate-900 dark:text-slate-100">Rs. {Number(r.resultingOrder?.totalAmount ?? 0).toLocaleString("en-PK", { maximumFractionDigits: 0 })}</td>
-                  <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{r.notes}</td>
+                  <td className="px-4 py-2 text-slate-600 dark:text-slate-300">
+                    {r.notes}
+                    <CorrectionNote correctedByName={r.correctedBy?.name} originalLabel={labelOf(r.originalOutcomeKey)} correctedAt={r.correctedAt} note={r.correctionNote} voided={!!r.resultingOrder?.voidedAt} />
+                  </td>
+                  {canCorrect && (
+                    <td className="px-4 py-2">
+                      <CorrectDispositionForm callLogId={r.id} currentKey={r.outcomeKey} currentLabel={labelOf(r.outcomeKey) ?? r.outcomeKey} statuses={statuses} orderAmountLabel={r.resultingOrder && !r.resultingOrder.voidedAt ? "Rs. " + Number(r.resultingOrder.totalAmount).toLocaleString("en-PK", { maximumFractionDigits: 0 }) : null} returnTo="/admin/sales" isLatestCall={latestIds.has(r.id)} />
+                    </td>
+                  )}
                 </tr>
               ))}
               {recent.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-5 text-center text-slate-600 dark:text-slate-300">
+                  <td colSpan={canCorrect ? 8 : 7} className="px-4 py-5 text-center text-slate-600 dark:text-slate-300">
                     None yet.
                   </td>
                 </tr>

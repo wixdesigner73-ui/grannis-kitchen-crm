@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { CallLogForm } from "@/components/call-log-form";
 import { NoteForm } from "@/components/note-form";
+import { CorrectDispositionForm } from "@/components/correct-disposition-form";
+import { CorrectionNote } from "@/components/correction-note";
 import { EditCustomerForm } from "@/components/edit-customer-form";
 import { computeRecommendation, type PurchaseHistory } from "@/lib/recommendations";
 import { isSwitchOn } from "@/lib/settings/store";
@@ -28,7 +30,8 @@ function formatDateTime(value: Date | null) {
 }
 
 // recordSaleHref is given on the Owner's screen only: a link to record a sale for an agent (T-TEAM D).
-export async function CustomerProfileView({ customerId, recordSaleHref }: { customerId: string; recordSaleHref?: string }) {
+// correctReturnTo is given on the Owner's screen only: it shows "Correct disposition" on each call (T-CORRECT).
+export async function CustomerProfileView({ customerId, recordSaleHref, correctReturnTo }: { customerId: string; recordSaleHref?: string; correctReturnTo?: string }) {
   const rulesOn = await isSwitchOn("RULES_MODE", prisma);
   const [customer, statusRules, products] = await Promise.all([
     prisma.customer.findUnique({
@@ -41,7 +44,7 @@ export async function CustomerProfileView({ customerId, recordSaleHref }: { cust
           orderBy: { orderDate: "desc" },
           include: { items: { include: { product: true } } },
         },
-        callLogs: { include: { agent: true }, orderBy: { createdAt: "desc" } },
+        callLogs: { include: { agent: true, recordedBy: { select: { name: true } }, correctedBy: { select: { name: true } }, resultingOrder: { select: { totalAmount: true, voidedAt: true } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
       },
     }),
     prisma.statusRule.findMany({ orderBy: { sortOrder: "asc" } }),
@@ -134,7 +137,7 @@ export async function CustomerProfileView({ customerId, recordSaleHref }: { cust
       <div>
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Call history</h2>
         <div className="mt-3 space-y-2">
-          {customer.callLogs.map((log) => (
+          {customer.callLogs.map((log, index) => (
             <div key={log.id} className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-3 text-sm shadow-sm">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-slate-900 dark:text-slate-100">
@@ -144,6 +147,27 @@ export async function CustomerProfileView({ customerId, recordSaleHref }: { cust
               </div>
               {log.notes && <p className="mt-1 text-slate-600 dark:text-slate-300">{log.notes}</p>}
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">by {log.agent.name}</p>
+              <CorrectionNote
+                correctedByName={log.correctedBy?.name}
+                originalLabel={log.originalOutcomeKey ? (statusRules.find((r) => r.key === log.originalOutcomeKey)?.label ?? log.originalOutcomeKey) : null}
+                correctedAt={log.correctedAt}
+                note={log.correctionNote}
+                recordedByName={log.recordedBy?.name}
+                voided={!!log.resultingOrder?.voidedAt}
+              />
+              {correctReturnTo && (
+                <div className="mt-2">
+                  <CorrectDispositionForm
+                    callLogId={log.id}
+                    currentKey={log.outcomeKey}
+                    currentLabel={statusRules.find((r) => r.key === log.outcomeKey)?.label ?? log.outcomeKey}
+                    statuses={statusRules.map((r) => (rulesOn ? { key: r.key, label: r.label, callbackRequired: r.callbackRequired, reasonRequired: r.reasonRequired } : { key: r.key, label: r.label }))}
+                    orderAmountLabel={log.resultingOrder && !log.resultingOrder.voidedAt ? formatMoney(log.resultingOrder.totalAmount) : null}
+                    returnTo={correctReturnTo}
+                    isLatestCall={index === 0}
+                  />
+                </div>
+              )}
             </div>
           ))}
           {customer.callLogs.length === 0 && <p className="text-sm text-slate-600 dark:text-slate-300">No calls logged yet.</p>}
@@ -156,9 +180,9 @@ export async function CustomerProfileView({ customerId, recordSaleHref }: { cust
           {customer.orders.map((order) => (
             <div key={order.id} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm">
               <div className="flex items-center justify-between text-sm">
-                <span className="font-medium text-slate-900 dark:text-slate-100">{formatDate(order.orderDate)}</span>
+                <span className={`font-medium text-slate-900 dark:text-slate-100 ${order.voidedAt ? "line-through opacity-60" : ""}`}>{formatDate(order.orderDate)}{order.voidedAt ? " · VOIDED" : ""}</span>
                 <span className="text-slate-600 dark:text-slate-300">{order.deliveryStatus}</span>
-                <span className="font-medium text-slate-900 dark:text-slate-100">{formatMoney(order.totalAmount)}</span>
+                <span className={`font-medium text-slate-900 dark:text-slate-100 ${order.voidedAt ? "line-through opacity-60" : ""}`}>{formatMoney(order.totalAmount)}</span>
               </div>
               <ul className="mt-2 space-y-1 text-sm text-slate-600 dark:text-slate-300">
                 {order.items.map((item) => (

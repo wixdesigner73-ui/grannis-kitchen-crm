@@ -10,12 +10,14 @@ import { claimedSaleLines, claimedSalesPage, SALES_PAGE_SIZE } from "@/lib/team/
 import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
 import { formatItems, revenueByAgent, totalClaimed } from "@/lib/team/revenue";
+import { CorrectDispositionForm } from "@/components/correct-disposition-form";
+import { correctionStatuses, latestCallIdOf } from "@/lib/correction/db";
 
 function formatMoney(value: number) {
   return `Rs. ${value.toLocaleString("en-PK", { maximumFractionDigits: 0 })}`;
 }
 
-type SearchParams = { range?: string; from?: string; to?: string; page?: string };
+type SearchParams = { range?: string; from?: string; to?: string; page?: string; notice?: string };
 
 // The home of the admin area, for the Owner and the Manager: revenue for any period, agent by agent, the converted orders,
 // today's call numbers and a way into the callbacks and the blacklisted numbers. Revenue here is CLAIMED sales: what
@@ -36,6 +38,9 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
   const health = await getCustomerHealth();
   const lines = await claimedSaleLines(prisma, period);
   const sales = await claimedSalesPage(prisma, period, page);
+  const canCorrect = can(session.user.effectiveRole, "calls.correct");
+  const statusRules = canCorrect ? await correctionStatuses(prisma) : [];
+  const latestIds = canCorrect ? await latestCallIdOf(prisma, sales.rows.map((s) => s.customerId)) : new Set<string>();
 
   const total = totalClaimed(lines);
   const byAgent = revenueByAgent(lines);
@@ -139,6 +144,8 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
         </div>
       </section>
 
+      {query.notice === "corrected" && <p role="status" className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950 p-3 text-sm text-emerald-800 dark:text-emerald-200">The disposition was corrected. A voided order no longer counts in revenue.</p>}
+
       <section aria-label="Converted orders">
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Converted orders · {periodLabel} ({sales.total})</h2>
         <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm">
@@ -150,6 +157,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
                 <th className={th}>Customer</th>
                 <th className={th}>Products</th>
                 <th className={th}>Amount</th>
+                {canCorrect && <th className={th}>Correction</th>}
               </tr>
             </thead>
             <tbody>
@@ -172,11 +180,16 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
                   </td>
                   <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{formatItems(s.items)}</td>
                   <td className="px-4 py-2 whitespace-nowrap text-slate-900 dark:text-slate-100">{formatMoney(s.amount)}</td>
+                  {canCorrect && (
+                    <td className="px-4 py-2">
+                      <CorrectDispositionForm callLogId={s.id} currentKey="ORDERED" currentLabel="Ordered" statuses={statusRules} orderAmountLabel={formatMoney(s.amount)} returnTo={pageLink(page)} isLatestCall={latestIds.has(s.id)} />
+                    </td>
+                  )}
                 </tr>
               ))}
               {sales.rows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-slate-600 dark:text-slate-300">
+                  <td colSpan={canCorrect ? 6 : 5} className="px-4 py-6 text-center text-slate-600 dark:text-slate-300">
                     No sales recorded in this period.
                   </td>
                 </tr>

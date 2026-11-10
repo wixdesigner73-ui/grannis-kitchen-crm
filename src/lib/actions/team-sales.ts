@@ -10,7 +10,8 @@ import { recomputeCustomerAggregates } from "@/lib/customer-aggregates";
 import { recomputeCustomerScore } from "@/lib/customer-scoring";
 import { NEW_PRODUCT_SENTINEL } from "@/lib/constants";
 import { checkSaleNote, DUPLICATE_SALE_WINDOW_MS, isDuplicateSale } from "@/lib/team/manager-sale";
-import { firstFailure, idField, parseOrderRows, textField } from "@/lib/validation";
+import { clearCallStopEntry } from "@/lib/correction/db";
+import { firstFailure, idField, isValidId, parseOrderRows, textField } from "@/lib/validation";
 
 export type TeamSaleState = { error?: string } | undefined;
 
@@ -33,9 +34,22 @@ export async function recordSaleForAgentAction(_state: TeamSaleState, formData: 
   const rows = rowsField.value.filter((r) => r.productId !== NEW_PRODUCT_SENTINEL);
   if (rows.length === 0) return { error: "Add at least one product." };
 
+  // Corrected to Ordered (T-CORRECT): the sale is recorded on the agent's existing call instead of a new one, credited to that call's agent.
+  const rawCorrect = formData.get("correctCallId");
+  const correctCallId = typeof rawCorrect === "string" && rawCorrect !== "" ? rawCorrect : null;
+  if (correctCallId !== null && !isValidId(correctCallId)) return { error: "Check the form." };
+  const correctCall = correctCallId
+    ? await prisma.callLog.findUnique({ where: { id: correctCallId }, select: { id: true, customerId: true, agentId: true, outcomeKey: true, originalOutcomeKey: true, resultingOrder: { select: { voidedAt: true } } } })
+    : null;
+  if (correctCallId !== null) {
+    if (!correctCall || correctCall.customerId !== customerId.value) return { error: "The call to correct was not found for this customer." };
+    if (correctCall.outcomeKey === "ORDERED" && correctCall.resultingOrder && !correctCall.resultingOrder.voidedAt) return { error: "This call is already an Ordered call." };
+  }
+  const creditedAgentId = correctCall ? correctCall.agentId : (agentId.value as string);
+
   const [customer, agent, orderedRule, products] = await Promise.all([
     prisma.customer.findUnique({ where: { id: customerId.value as string }, select: { id: true, name: true, attemptCount: true } }),
-    prisma.user.findUnique({ where: { id: agentId.value as string }, select: { id: true, name: true, role: true } }),
+    prisma.user.findUnique({ where: { id: creditedAgentId }, select: { id: true, name: true, role: true } }),
     prisma.statusRule.findUnique({ where: { key: "ORDERED" } }),
     prisma.product.findMany({ where: { id: { in: rows.map((r) => r.productId) } }, select: { id: true, price: true } }),
   ]);
@@ -66,9 +80,28 @@ export async function recordSaleForAgentAction(_state: TeamSaleState, formData: 
       data: { currentStatusKey: "ORDERED", nextContactDate: orderedRule ? computeNextContactDate(orderedRule, now) : undefined },
     });
     await recomputeCustomerScore(tx, customer.id);
-    const callLog = await tx.callLog.create({
-      data: { customerId: customer.id, agentId: agent.id, recordedById: session.user.id, attemptNumber: customer.attemptCount, outcomeKey: "ORDERED", notes: note.note, resultingOrderId: order.id },
-    });
+    let clearedStopEntryId: string | null = null;
+    const callLog = correctCall
+      ? await tx.callLog.update({
+          where: { id: correctCall.id },
+          data: { outcomeKey: "ORDERED", resultingOrderId: order.id, originalOutcomeKey: correctCall.originalOutcomeKey ?? correctCall.outcomeKey, correctedById: session.user.id, correctedAt: now, correctionNote: note.note },
+        })
+      : await tx.callLog.create({
+          data: { customerId: customer.id, agentId: agent.id, recordedById: session.user.id, attemptNumber: customer.attemptCount, outcomeKey: "ORDERED", notes: note.note, resultingOrderId: order.id },
+        });
+    if (correctCall) {
+      // the wrong disposition's consequences go: its Stop list entry (the sale note is the reason) and its callback
+      clearedStopEntryId = await clearCallStopEntry(tx, { id: correctCall.id, customerId: customer.id }, { id: session.user.id }, note.note);
+      await tx.callback.updateMany({ where: { sourceCallLogId: correctCall.id, completed: false }, data: { cancelledAt: now } });
+      const stillBlocked = (await tx.stopListEntry.count({ where: { customerId: customer.id, clearedAt: null } })) > 0;
+      if (!stillBlocked && (clearedStopEntryId || (await tx.callLog.findFirst({ where: { customerId: customer.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } }))?.id === correctCall.id)) {
+        await tx.customer.update({ where: { id: customer.id }, data: { blacklisted: orderedRule?.isBlacklist ?? false, callingEligible: orderedRule?.isCallingEligible ?? true } });
+      }
+      await writeAudit(tx, {
+        actorId: session.user.id, action: "CALL_DISPOSITION_CORRECTED", targetType: "CallLog", targetId: correctCall.id,
+        before: { outcomeKey: correctCall.outcomeKey }, after: { outcomeKey: "ORDERED" }, metadata: { note: note.note, customerId: customer.id, agentId: agent.id, orderId: order.id, clearedStopEntryId, via: "RECORD_SALE" },
+      });
+    }
     // The customer has ordered: the number leaves every list and any open callback is done.
     await tx.dailyAssignment.updateMany({ where: { customerId: customer.id, status: "PENDING" }, data: { status: "CANCELLED", endReason: "SALE_RECORDED" } });
     await tx.callback.updateMany({ where: { customerId: customer.id, completed: false }, data: { completed: true, completedAt: now } });

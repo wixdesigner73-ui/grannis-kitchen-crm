@@ -38,6 +38,9 @@ export async function getCallActivity({
       include: {
         customer: { select: { id: true, name: true, phone: true } },
         agent: { select: { id: true, name: true } },
+        recordedBy: { select: { name: true } },
+        correctedBy: { select: { name: true } },
+        resultingOrder: { select: { totalAmount: true, voidedAt: true } },
       },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * CALL_ACTIVITY_PAGE_SIZE,

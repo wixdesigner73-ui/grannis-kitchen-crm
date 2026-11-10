@@ -13,16 +13,17 @@ import { TeamSaleForm } from "@/components/team-sale-form";
 // is already in the system is not recorded a second time.
 export const dynamic = "force-dynamic";
 
-export default async function RecordSalePage({ searchParams }: { searchParams: Promise<{ customer?: string }> }) {
+export default async function RecordSalePage({ searchParams }: { searchParams: Promise<{ customer?: string; correctCall?: string }> }) {
   await requirePermission("sales.recordForAgent");
-  const { customer: customerId } = await searchParams;
+  const { customer: customerId, correctCall: correctCallId } = await searchParams;
   if (!customerId || !isValidId(customerId)) notFound();
+  if (correctCallId && !isValidId(correctCallId)) notFound();
 
   const customer = await prisma.customer.findUnique({
     where: { id: customerId },
     select: {
       id: true, name: true, phone: true, assignedAgentId: true, blacklisted: true,
-      orders: { orderBy: { orderDate: "desc" }, take: 3, select: { id: true, orderDate: true, totalAmount: true, items: { select: { quantity: true, product: { select: { name: true } } } } } },
+      orders: { where: { voidedAt: null }, orderBy: { orderDate: "desc" }, take: 3, select: { id: true, orderDate: true, totalAmount: true, items: { select: { quantity: true, product: { select: { name: true } } } } } },
     },
   });
   if (!customer) notFound();
@@ -33,7 +34,12 @@ export default async function RecordSalePage({ searchParams }: { searchParams: P
     prisma.user.findMany({ where: { role: "AGENT" }, orderBy: [{ agentStatus: "asc" }, { name: "asc" }], select: { id: true, name: true, agentStatus: true } }),
     prisma.product.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, price: true } }),
   ]);
-  const defaultAgentId = defaultCreditedAgent({ lastCallAgentId: lastCall?.agentId, lastAssignmentAgentId: lastAssignment?.agentId, assignedAgentId: customer.assignedAgentId });
+  // T-CORRECT: opened from "Correct disposition" with Ordered chosen. The sale goes on that call and is credited to its agent.
+  const correctCall = correctCallId
+    ? await prisma.callLog.findFirst({ where: { id: correctCallId, customerId: customer.id }, select: { id: true, agentId: true, outcomeKey: true, createdAt: true, agent: { select: { name: true } } } })
+    : null;
+  if (correctCallId && !correctCall) notFound();
+  const defaultAgentId = correctCall?.agentId ?? defaultCreditedAgent({ lastCallAgentId: lastCall?.agentId, lastAssignmentAgentId: lastAssignment?.agentId, assignedAgentId: customer.assignedAgentId });
 
   return (
     <div className="space-y-6">
@@ -64,7 +70,14 @@ export default async function RecordSalePage({ searchParams }: { searchParams: P
         </section>
       )}
 
+      {correctCall && (
+        <p className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950 p-3 text-sm text-amber-800 dark:text-amber-200">
+          Correcting the call logged by {correctCall.agent.name} on {formatKarachi(correctCall.createdAt)} (now &ldquo;{correctCall.outcomeKey}&rdquo;) to Ordered. The sale is credited to {correctCall.agent.name}, and the wrong disposition&rsquo;s callback or Stop list entry is removed.
+        </p>
+      )}
+
       <TeamSaleForm
+        correctCallId={correctCall?.id ?? null}
         customerId={customer.id}
         agents={agents.map((a) => ({ id: a.id, name: a.name, inactive: a.agentStatus !== "ACTIVE" }))}
         defaultAgentId={defaultAgentId}
