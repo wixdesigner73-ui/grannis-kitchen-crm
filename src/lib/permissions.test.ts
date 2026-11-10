@@ -86,7 +86,7 @@ describe("the permission matrix (docs/PLAN.md 8.2)", () => {
   });
 
   it("the team-request screens (dashboard, all callbacks, blacklist, recording a sale for an agent) are for the Owner and Manager only", () => {
-    for (const permission of ["dashboard.view", "callbacks.viewAll", "blacklist.view", "sales.recordForAgent"] as Permission[]) {
+    for (const permission of ["dashboard.view", "callbacks.viewAll", "blacklist.view", "sales.recordForAgent", "callActivity.view", "calls.correct"] as Permission[]) {
       expect(rolesWith(permission).sort(), permission).toEqual(["MANAGER", "OWNER"]);
       expect(can("AGENT", permission)).toBe(false);
       expect(can("WHATSAPP_OPERATOR", permission)).toBe(false);

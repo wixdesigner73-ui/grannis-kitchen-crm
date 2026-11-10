@@ -56,6 +56,8 @@ model User {
   customerNotes      CustomerNote[]
   callLogs           CallLog[]          @relation("CallLogAgent")
   recordedCallLogs   CallLog[]          @relation("CallLogRecordedBy")
+  correctedCallLogs  CallLog[]          @relation("CallLogCorrectedBy")
+  voidedOrders       Order[]            @relation("OrderVoidedBy")
   callbacks          Callback[]
   dailyAssignments   DailyAssignment[]
   campaigns          Campaign[]
@@ -349,6 +351,12 @@ model Order {
   supersededBy      Order?        @relation("OrderSupersede", fields: [supersededById], references: [id])
   supersedes        Order[]       @relation("OrderSupersede")
 
+  // T-CORRECT: a deliberate, audited manager void. The row is kept; it is left out of revenue and totals.
+  voidedAt   DateTime?
+  voidedById String?
+  voidedBy   User?     @relation("OrderVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+  voidReason String?
+
   items            OrderItem[]
   resultingCallLog CallLog?
 
@@ -547,6 +555,13 @@ model CallLog {
   recordedById String?
   recordedBy   User?   @relation("CallLogRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
 
+  // T-CORRECT: a mistaken outcome corrected by the Owner or a Manager. outcomeKey holds the corrected outcome.
+  originalOutcomeKey String?
+  correctedById      String?
+  correctedBy        User?     @relation("CallLogCorrectedBy", fields: [correctedById], references: [id], onDelete: SetNull)
+  correctedAt        DateTime?
+  correctionNote     String?
+
   attemptNumber       Int
   outcomeKey          String
   notes               String?
@@ -566,6 +581,7 @@ model CallLog {
   @@index([customerId])
   @@index([agentId])
   @@index([recordedById])
+  @@index([correctedById])
 }
 
 // Scheduled follow-up tasks, auto-created from a call outcome that has a
@@ -582,6 +598,8 @@ model Callback {
   dueDate     DateTime
   completed   Boolean   @default(false)
   completedAt DateTime?
+  // T-CORRECT: set when a correction cancelled this callback (it came from a wrong Follow Up).
+  cancelledAt DateTime?
 
   sourceCallLogId String?  @unique
   sourceCallLog   CallLog? @relation(fields: [sourceCallLogId], references: [id])

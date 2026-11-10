@@ -100,6 +100,10 @@ export const PERMISSIONS = {
   "blacklist.view": [O, M],
   "sales.recordForAgent": [O, M],
 
+  // correcting a call logged with the wrong disposition, and the Call Activity list it is done from (T-CORRECT)
+  "callActivity.view": [O, M],
+  "calls.correct": [O, M],
+
   // capacity
   "capacity.view": [O, M],
   "hrReport.export": [O, M],
