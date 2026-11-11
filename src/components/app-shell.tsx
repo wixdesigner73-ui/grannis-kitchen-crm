@@ -59,6 +59,8 @@ const ELIGIBILITY_LINK = { href: "/admin/eligibility", label: "Who may be contac
 // The operator's file area, and its setup (layout, calendar, regular-customer lists), which must work before the switch is ON.
 const WHATSAPP_FILE_LINK = { href: "/whatsapp", label: "WhatsApp file" };
 const WHATSAPP_SETUP_LINK = { href: "/admin/whatsapp", label: "WhatsApp setup" };
+// T-HISTORY: who each name in the old call log is (Owner and Manager; always there, it is needed before the import).
+const CALL_AGENTS_LINK = { href: "/admin/call-agents", label: "Call agent names" };
 
 export function AppShell({
   role,
@@ -75,7 +77,7 @@ export function AppShell({
 }) {
   const effective = effectiveRole(role);
   const isStaff = effective === "OWNER" || effective === "MANAGER";
-  const links = isStaff ? [...LINKS[effective], RULES_LINK, ELIGIBILITY_LINK, WHATSAPP_FILE_LINK, WHATSAPP_SETUP_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
+  const links = isStaff ? [...LINKS[effective], RULES_LINK, ELIGIBILITY_LINK, WHATSAPP_FILE_LINK, WHATSAPP_SETUP_LINK, CALL_AGENTS_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">

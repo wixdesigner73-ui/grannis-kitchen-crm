@@ -119,6 +119,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/uploads/page.tsx": "reports.upload",
       "app/admin/uploads/[id]/page.tsx": "reports.history",
       "app/admin/uploads/held/page.tsx": "etapsUsers.map",
+      "app/admin/call-agents/page.tsx": "etapsUsers.map",
       "app/admin/disposition-rules/page.tsx": "settings.rules",
       "app/admin/stop-list/page.tsx": "stoplist.view",
       "app/admin/eligibility/page.tsx": "eligibility.explain",
