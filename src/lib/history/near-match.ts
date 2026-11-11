@@ -11,7 +11,7 @@
 export type Candidate = { invoice: string; phone: string; day: string; total: number; kind: "KEPT" | "DRAFT" | "MERGED" | "CANCELLED" };
 export type Older = { id: string; phone: string | null; day: string; total: number };
 
-export type NearReason = "SAME_DAY_TOTAL_OFF" | "DAYS_APART_SAME_TOTAL" | "DAYS_APART_TOTAL_OFF" | "DRAFT_ROW" | "MERGED_ROW" | "CANCELLED_ROW" | "NOTHING";
+export type NearReason = "EXACT_BUT_AMBIGUOUS" | "SAME_DAY_TOTAL_OFF" | "DAYS_APART_SAME_TOTAL" | "DAYS_APART_TOTAL_OFF" | "DRAFT_ROW" | "MERGED_ROW" | "CANCELLED_ROW" | "NOTHING";
 
 const dayNumber = (key: string) => Math.round(Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10)) / 86_400_000);
 const cents = (n: number) => Math.round(n * 100);
@@ -23,6 +23,7 @@ export function nearReason(o: Older, c: Candidate, tolerance: number): NearReaso
   const sameTotal = diff === 0;
   const near = diff <= cents(tolerance);
   if (c.kind === "KEPT") {
+    if (days === 0 && sameTotal) return "EXACT_BUT_AMBIGUOUS"; // the exact rule already looked at this pair and found it not one-to-one
     if (days === 0 && !sameTotal && near) return "SAME_DAY_TOTAL_OFF";
     if (days >= 1 && days <= 2 && sameTotal) return "DAYS_APART_SAME_TOTAL";
     if (days >= 1 && days <= 2 && near) return "DAYS_APART_TOTAL_OFF";
@@ -44,9 +45,9 @@ export function breakdownUnmatched(older: readonly Older[], candidates: readonly
   for (const c of candidates) (byPhone.get(c.phone) ?? byPhone.set(c.phone, []).get(c.phone)!).push(c);
 
   const counts: Record<NearReason, number> = {
-    SAME_DAY_TOTAL_OFF: 0, DAYS_APART_SAME_TOTAL: 0, DAYS_APART_TOTAL_OFF: 0, DRAFT_ROW: 0, MERGED_ROW: 0, CANCELLED_ROW: 0, NOTHING: 0,
+    EXACT_BUT_AMBIGUOUS: 0, SAME_DAY_TOTAL_OFF: 0, DAYS_APART_SAME_TOTAL: 0, DAYS_APART_TOTAL_OFF: 0, DRAFT_ROW: 0, MERGED_ROW: 0, CANCELLED_ROW: 0, NOTHING: 0,
   };
-  const order: NearReason[] = ["SAME_DAY_TOTAL_OFF", "DAYS_APART_SAME_TOTAL", "DAYS_APART_TOTAL_OFF", "DRAFT_ROW", "MERGED_ROW", "CANCELLED_ROW"];
+  const order: NearReason[] = ["EXACT_BUT_AMBIGUOUS", "SAME_DAY_TOTAL_OFF", "DAYS_APART_SAME_TOTAL", "DAYS_APART_TOTAL_OFF", "DRAFT_ROW", "MERGED_ROW", "CANCELLED_ROW"];
   const found = new Map<string, { c: Candidate; reason: NearReason }[]>(); // older id -> KEPT candidates
   for (const o of older) {
     const list = (o.phone ? byPhone.get(o.phone) : undefined) ?? [];
@@ -54,7 +55,7 @@ export function breakdownUnmatched(older: readonly Older[], candidates: readonly
     for (const c of list) { const r = nearReason(o, c, tolerance); if (r) hits.push({ c, reason: r }); }
     const best = order.find((r) => hits.some((h) => h.reason === r)) ?? "NOTHING";
     counts[best]++;
-    const kept = hits.filter((h) => h.c.kind === "KEPT");
+    const kept = hits.filter((h) => h.c.kind === "KEPT" && h.reason !== "EXACT_BUT_AMBIGUOUS");
     if (kept.length) found.set(o.id, kept);
   }
 

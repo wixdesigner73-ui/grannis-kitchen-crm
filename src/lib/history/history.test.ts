@@ -197,6 +197,11 @@ describe("near matches", () => {
     expect(b.proposed).toEqual([{ olderId: "o1", invoice: "#1", reason: "SAME_DAY_TOTAL_OFF" }]);
     expect(b.ambiguousNear.sort()).toEqual(["o2", "o3"]); // both want #2: not one-to-one
   });
+  it("an exact day-and-total pair that the exact rule refused is named, and is never proposed", () => {
+    const b = breakdownUnmatched([older("o1", "2026-05-01", 4000)], [cand("#1", "2026-05-01", 4000)]);
+    expect(b.counts.EXACT_BUT_AMBIGUOUS).toBe(1);
+    expect(b.proposed).toEqual([]);
+  });
   it("nothing when no candidate exists", () => {
     expect(breakdownUnmatched([older("x", "2026-01-01", 100)], []).counts.NOTHING).toBe(1);
   });
