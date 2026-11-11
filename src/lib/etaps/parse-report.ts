@@ -5,6 +5,8 @@ import { resolveHeaders, type ReportKind, type ReportMapping } from "@/lib/etaps
 import { validateRows, validateRowsAsync, type EtapsRow, type ValidationResult } from "@/lib/etaps/validate-rows";
 import {
   checkDailyWindow,
+  checkRollingWindow,
+  rollingWindowOf,
   checkWeeklyWindow,
   dailyExpectedDay,
   filenameDate,
@@ -29,6 +31,8 @@ export type ParseInput = {
   confirmedEmpty?: boolean;
   mapping?: ReportMapping;
   maxRows?: number;
+  // The real etaps export lists every order since the last export: checked as a rolling window instead of one day.
+  windowMode?: "ROLLING";
 };
 
 export type ParseResult = {
@@ -75,7 +79,10 @@ function finishParse(input: ParseInput, headerWarnings: EtapsIssue[], validated:
   let window: WindowResult;
   let expectedDay: DateKey | null = null;
   let expectedWindow: ExpectedWindow | null = null;
-  if (input.kind === "DAILY") {
+  if (input.windowMode === "ROLLING") {
+    window = checkRollingWindow({ orderDates, exportDay: stampDay ?? dailyExpectedDay(input.uploadedAt), confirmedEmpty: input.confirmedEmpty });
+    expectedWindow = rollingWindowOf(window.daysFound) ?? weeklyWindowEndingOn(input.chosenDay ?? dailyExpectedDay(input.uploadedAt), 1);
+  } else if (input.kind === "DAILY") {
     expectedDay = input.chosenDay ?? dailyExpectedDay(input.uploadedAt);
     window = checkDailyWindow({ orderDates, expectedDay, stampDay, confirmedEmpty: input.confirmedEmpty });
   } else {

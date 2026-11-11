@@ -18,6 +18,9 @@ export type BuildContext = {
   replacementLimit: number; // REPLACEMENT_LIMIT
   testPhones: ReadonlySet<string>; // TestPhone, E.164
   pendingSaleMatch?: (row: EtapsRow) => boolean; // available once pending sales exist (T10)
+  // The real etaps export has no Created By column. A manual invoice (not a website one) is then a sale with channel
+  // UNKNOWN: it counts, it blocks contact, nobody is credited. (Owner decision, 12 Nov 2026.)
+  manualWithoutCreatedByIsUnknown?: boolean;
 };
 
 export type OrderRecord = {
@@ -26,7 +29,7 @@ export type OrderRecord = {
   phoneE164: string;
   orderDate: Date;
   total: number;
-  channel: Exclude<Channel, "UNKNOWN">;
+  channel: Channel;
   createdByUsername: string | null;
   orderSourceRaw: string | null;
   statusRaw: string | null;
@@ -73,7 +76,8 @@ export function buildOrder(row: EtapsRow, ctx: BuildContext): BuildResult {
     const label = row.phoneIssue ? PHONE_ISSUE_LABELS[row.phoneIssue] : "No valid phone number";
     return { kind: "HELD", code: "INVALID_PHONE", reason: `invalid phone: ${label}`, row, newUsername: classified.newUsername, unmappedStatus };
   }
-  if (classified.channel === "UNKNOWN") {
+  const unknownIsFine = ctx.manualWithoutCreatedByIsUnknown === true && classified.channel === "UNKNOWN" && classified.heldReason === "no Created By value";
+  if (classified.channel === "UNKNOWN" && !unknownIsFine) {
     return { kind: "HELD", code: "UNKNOWN_SOURCE", reason: classified.heldReason ?? "unknown source", row, newUsername: classified.newUsername, unmappedStatus };
   }
 

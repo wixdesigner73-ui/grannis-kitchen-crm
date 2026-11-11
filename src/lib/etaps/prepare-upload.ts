@@ -15,11 +15,15 @@ import { parseReportAsync, type ParseResult } from "@/lib/etaps/parse-report";
 import { planFingerprint, sha256Hex } from "@/lib/etaps/plan-hash";
 import { planUpsert, type ExistingOrder, type UpsertPlan } from "@/lib/etaps/plan-upsert";
 import { readXlsxGrid, yieldToEventLoop } from "@/lib/etaps/read-grid";
+import { readCsvGrid } from "@/lib/etaps/read-csv";
+import { adaptRealExport } from "@/lib/etaps/real-export";
+import { draftBlockUntil, laterDay } from "@/lib/history/rules";
+import { issue } from "@/lib/etaps/issue";
 import { summariseUpload, type UploadSummary } from "@/lib/etaps/summarise";
 import { normaliseUsername, type EtapsRole } from "@/lib/ledger/classify-order";
 import type { OrderState } from "@/lib/ledger/order-state";
 import { getSettings } from "@/lib/settings/store";
-import { type DateKey } from "@/lib/time";
+import { karachiDateKey, type DateKey } from "@/lib/time";
 
 type Db = Prisma.TransactionClient;
 
@@ -70,6 +74,7 @@ export type PreparedReady = {
   legacyInfoById: Map<string, { phone: string; name: string; total: number; orderDate: Date }>; // to show ambiguous/unmatched orders to the manager
   newCustomerPhones: string[];
   existingByInvoice: Map<string, ExistingOrder>; // stored etaps orders AND adopted legacy orders (as virtual existing)
+  draftPauses: [string, DateKey][]; // real export only: phone -> first day contact is allowed again (a recent draft order)
 };
 
 export type PrepareOutcome = PreparedRejected | PreparedAlreadyLoaded | PreparedReady;
@@ -98,17 +103,24 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
   const already = await db.reportUpload.findUnique({ where: { kind_sha256: { kind: input.kind, sha256 } }, select: { id: true, uploadedAt: true } });
   if (already) return { status: "ALREADY_LOADED", uploadId: already.id, uploadedAt: already.uploadedAt, sha256 };
 
-  const settings = await getSettings(["UPLOAD_MAX_MB", "UPLOAD_MAX_ROWS", "REPLACEMENT_LIMIT", "WEBSITE_INVOICE_PATTERN"], db);
+  const settings = await getSettings(["UPLOAD_MAX_MB", "UPLOAD_MAX_ROWS", "REPLACEMENT_LIMIT", "WEBSITE_INVOICE_PATTERN", "DRAFT_WINDOW_DAYS", "DRAFT_BLOCK_DAYS"], db);
   const maxRows = settings.UPLOAD_MAX_ROWS as number;
 
-  const grid = await readXlsxGrid(input.bytes, { maxBytes: (settings.UPLOAD_MAX_MB as number) * MB, maxRows });
+  const limits = { maxBytes: (settings.UPLOAD_MAX_MB as number) * MB, maxRows };
+  const grid = /.csv$/i.test(input.filename) ? readCsvGrid(input.bytes, limits) : await readXlsxGrid(input.bytes, limits);
   if (!grid.ok) return rejected(grid.errors);
+  // the real etaps export has its own column names and three status columns: turned into the template layout here
+  const real = adaptRealExport(grid.grid);
 
   const parse = await parseReportAsync({
-    grid: grid.grid, kind: input.kind, filename: input.filename, uploadedAt: input.uploadedAt,
+    grid: real ? real.grid : grid.grid, windowMode: real ? "ROLLING" : undefined, kind: input.kind, filename: input.filename, uploadedAt: input.uploadedAt,
     chosenDay: input.chosenDay, confirmedEmpty: input.confirmedEmpty, maxRows,
   });
   const issues = [...parse.issues];
+  if (real) {
+    const left = real.skipped.DRAFT + real.skipped.MERGED + real.skipped.DUPLICATE;
+    issues.push(issue("WARNING", "REAL_EXPORT_LAYOUT", `This is the etaps export layout. ${left} row(s) were left out (${real.skipped.DRAFT} draft, ${real.skipped.MERGED} merged, ${real.skipped.DUPLICATE} duplicate). The file has no Created By: a website invoice is a website order, a manual invoice counts as a sale with channel unknown and nobody is credited.`));
+  }
 
   if (parse.status === "NEEDS_CONFIRMATION") {
     return { ...rejected(issues, { requires: { ...none, emptyDayConfirmation: true } }), status: "NEEDS_CONFIRMATION", ...expectedSummary(parse) };
@@ -134,11 +146,13 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
   const [statusRows, userRows, testRows] = await Promise.all([db.orderStatusMap.findMany(), db.etapsUser.findMany(), db.testPhone.findMany()]);
   const statusMap: Record<string, OrderState> = {};
   for (const r of statusRows) statusMap[r.rawValue] = r.state;
+  for (const [word, state] of Object.entries(real?.statusWords ?? {})) statusMap[word] ??= state; // the three status columns joined, mapped by the history status table
   const usernames = new Map<string, EtapsRole | null>();
   for (const u of userRows) usernames.set(normaliseUsername(u.username), u.etapsRole);
   const ctx: BuildContext = {
     statusMap, usernames, testPhones: new Set(testRows.map((t) => t.phoneE164)),
     websiteInvoicePattern: settings.WEBSITE_INVOICE_PATTERN as string, replacementLimit: settings.REPLACEMENT_LIMIT as number,
+    manualWithoutCreatedByIsUnknown: !!real,
   };
 
   let built: BuildResult[] = [];
@@ -261,6 +275,15 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
   const requires: Requirements = { createdByConfirmation: createdByMissing, emptyDayConfirmation: false, forceWindow };
   const effectiveDay = parse.expectedDay ?? parse.expectedWindow?.toKey ?? null;
 
+  // recent draft orders (real export only) pause contact until blockDays after the draft's own date
+  const draftPauseMap = new Map<string, DateKey>();
+  const uploadDay = karachiDateKey(input.uploadedAt);
+  for (const d of real?.drafts ?? []) {
+    const until = draftBlockUntil(d.at, uploadDay, settings.DRAFT_WINDOW_DAYS as number, settings.DRAFT_BLOCK_DAYS as number);
+    if (until) draftPauseMap.set(d.phoneE164, laterDay(draftPauseMap.get(d.phoneE164) ?? null, until)!);
+  }
+  const draftPauses = [...draftPauseMap].sort(([a], [b]) => a.localeCompare(b));
+
   const planHash = planFingerprint({
     sha256, kind: input.kind, effectiveDay, forced, createdByMissing,
     create: plan.create.map((r) => [r.invoiceNo, r.phoneE164, r.total, r.state, r.channel]),
@@ -268,13 +291,13 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
     unchanged: plan.unchanged, conflicts: plan.conflicts.map((c) => c.invoiceNo),
     held: built.flatMap((b) => (b.kind === "HELD" ? [[b.row.invoiceNo, b.code]] : [])),
     tests: built.flatMap((b) => (b.kind === "TEST" ? [b.invoiceNo] : [])),
-    adoption, newCustomerPhones, summary,
+    adoption, newCustomerPhones, summary, draftPauses,
   });
 
   return {
     status: "READY", sha256, kind: input.kind, filename: input.filename, parse, issues, built, plan, adoption, summary, impact, requires, forced,
     chosenDay: input.chosenDay, planHash, customerIdsByPhone, legacyPhoneById: new Map([...legacyRows].map(([id, l]) => [id, l.phone])),
     legacyInfoById: new Map([...legacyRows].map(([id, l]) => [id, { phone: l.phone, name: nameByPhone.get(l.phone) ?? "", total: l.total, orderDate: l.orderDate }])),
-    newCustomerPhones, existingByInvoice: new Map(allExisting.map((e) => [e.invoiceNo, e])),
+    newCustomerPhones, existingByInvoice: new Map(allExisting.map((e) => [e.invoiceNo, e])), draftPauses,
   };
 }

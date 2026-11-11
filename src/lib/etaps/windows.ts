@@ -145,3 +145,40 @@ export function missingDays(lastAcceptedDay: DateKey | null, thisDay: DateKey): 
   for (let d = addCalendarDays(lastAcceptedDay, 1); compareDateKeys(d, thisDay) < 0; d = addCalendarDays(d, 1)) out.push(d);
   return out;
 }
+
+// The real etaps order export (T-HISTORY, 12 Nov 2026) is not one day: it lists every order since the last export, so it is
+// checked as a ROLLING window. The orders must not be dated after the export day (the day in the file name, else the upload
+// day), and the file must not reach back further than `maxSpanDays`. The window it covers is what the file actually holds.
+export function checkRollingWindow(input: {
+  orderDates: readonly Date[];
+  exportDay: DateKey; // the day in the file name, else the day of the upload
+  confirmedEmpty?: boolean;
+  maxSpanDays?: number; // default 62
+}): WindowResult {
+  const issues: EtapsIssue[] = [];
+  const daysFound = distinctDays(input.orderDates);
+  const { from, to } = range(input.orderDates);
+  const base = { daysFound, actualFrom: from, actualTo: to };
+  if (daysFound.length === 0) {
+    if (input.confirmedEmpty) return { status: "OK", issues, ...base, forceable: false };
+    issues.push(issue("ERROR", "EMPTY_DAY", "The file has no orders. Tick the box if there really were none."));
+    return { status: "NEEDS_CONFIRMATION", issues, ...base, forceable: false };
+  }
+  const after = input.orderDates.filter((d) => karachiDateKey(d) > input.exportDay).length;
+  if (after > 0) {
+    issues.push(issue("ERROR", "AFTER_EXPORT_DAY", `${after} order(s) are dated after the day of the export (${input.exportDay}); the latest is ${daysFound[daysFound.length - 1]}. This looks like the wrong file.`));
+    return { status: "REJECTED", issues, ...base, forceable: true };
+  }
+  const span = daysBetweenDateKeys(daysFound[0], daysFound[daysFound.length - 1]) + 1;
+  if (span > (input.maxSpanDays ?? 62)) {
+    issues.push(issue("ERROR", "SPAN_TOO_LONG", `The orders cover ${span} days (${daysFound[0]} to ${daysFound[daysFound.length - 1]}). A daily upload covers up to ${input.maxSpanDays ?? 62} days; use the one-time history import for older orders.`));
+    return { status: "REJECTED", issues, ...base, forceable: true };
+  }
+  return { status: "OK", issues, ...base, forceable: false };
+}
+
+export function rollingWindowOf(daysFound: readonly DateKey[]): ExpectedWindow | null {
+  if (daysFound.length === 0) return null;
+  const fromKey = daysFound[0], toKey = daysFound[daysFound.length - 1];
+  return { fromKey, toKey, from: startOfKarachiDay(fromKey), toExclusive: startOfKarachiDay(addCalendarDays(toKey, 1)) };
+}

@@ -294,6 +294,18 @@ export async function applyUpload(db: PrismaClient, input: ApplyInput, hooks: Ap
         for (const batch of chunksOf([...heldData, ...testData], BATCH)) await tx.heldOrderRow.createMany({ data: batch });
         await step("held-rows");
 
+        // 6b. recent draft orders (real export): the customer is not contacted until the day shown; a later pause is kept
+        const pauses = prepared.draftPauses.filter(([phone]) => customerIds.has(phone));
+        for (const batch of chunksOf(pauses, 2000)) {
+          await tx.$executeRaw`
+            UPDATE "Customer" AS c SET
+              "pauseReasonKey" = CASE WHEN c."callPausedUntil" IS NULL OR c."callPausedUntil" < v.until THEN 'RECENT_DRAFT' ELSE c."pauseReasonKey" END,
+              "callPausedUntil" = GREATEST(c."callPausedUntil", v.until), "whatsappPausedUntil" = GREATEST(c."whatsappPausedUntil", v.until)
+            FROM (SELECT unnest(${batch.map(([p]) => customerIds.get(p)!)}::text[]) AS id, unnest(${batch.map(([, d]) => d)}::date[]) AS until) AS v
+            WHERE c.id = v.id`;
+        }
+        await step("draft-pauses");
+
         // 7. cached totals of the customers whose orders changed
         const touched = new Set<string>();
         for (const r of plan.create) touched.add(customerIds.get(r.phoneE164)!);

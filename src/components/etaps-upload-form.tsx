@@ -226,7 +226,7 @@ export function EtapsUploadForm({ defaults, canForce }: { defaults: UploadDefaul
               }}
               className={input}
             >
-              <option value="DAILY">Daily (one day of orders)</option>
+              <option value="DAILY">Daily (one day, or the etaps export since the last one)</option>
               <option value="WEEKLY">Weekly status (30 days)</option>
             </select>
           </label>
@@ -246,11 +246,11 @@ export function EtapsUploadForm({ defaults, canForce }: { defaults: UploadDefaul
             </span>
           </label>
           <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-            File (.xlsx)
+            File (.xlsx or .csv)
             <input
               ref={fileRef}
               type="file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
               onChange={(e) => {
                 setFile(e.target.files?.[0] ?? null);
                 reset();
