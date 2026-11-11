@@ -7,7 +7,7 @@ import { stageOrderFile } from "@/lib/history/stage";
 const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 
 describe("the history import never removes or overwrites existing data", () => {
-  for (const file of ["src/lib/history/import-orders.ts", "src/lib/history/import-calls.ts", "scripts/history-import.ts"]) {
+  for (const file of ["src/lib/history/import-orders.ts", "src/lib/history/import-calls.ts", "src/lib/history/near-pass.ts", "src/lib/history/tie-break.ts", "scripts/history-import.ts"]) {
     it(`${file} has no delete, truncate, drop or db push`, () => {
       const text = read(file);
       expect(text).not.toMatch(/DELETE FROM|TRUNCATE|DROP (TABLE|COLUMN)|deleteMany|\.delete\(|db push/i);

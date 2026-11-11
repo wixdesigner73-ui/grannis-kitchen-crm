@@ -22,6 +22,7 @@ import { addCalendarDays, instantFromKarachi, type DateKey } from "@/lib/time";
 import { classifyHistoryStatus, type HistoryState } from "@/lib/history/status";
 import { draftBlockUntil, invoiceKind, laterDay } from "@/lib/history/rules";
 import { readStaged, type StagedOrder } from "@/lib/history/stage";
+import { tieBreak } from "@/lib/history/tie-break";
 
 type Tx = Prisma.TransactionClient;
 
@@ -36,7 +37,7 @@ export type OrdersMonthContext = {
 
 export type NewOrder = {
   invoiceNo: string; phone: string; orderDate: Date; total: number; channel: "WEBSITE" | "UNKNOWN"; sourceRaw: string; statusRaw: string;
-  state: HistoryState; isReplacement: boolean; productsText: string | null; courier: string | null; payment: string | null;
+  state: HistoryState; isReplacement: boolean; productsText: string | null; itemsComplete: boolean; courier: string | null; payment: string | null;
 };
 type StatusUpdate = { id: string; statusRaw: string; state: HistoryState };
 
@@ -46,13 +47,13 @@ export type MonthPlan = {
   counts: {
     skippedDraft: number; skippedMerged: number; skippedDuplicate: number; heldInvalidPhone: number; heldStatusWord: number; test: number;
     toCreate: number; replacements: number; existingUnchanged: number; existingUpdated: number; phoneConflicts: number;
-    adopted: number; seedMatched: number; supersededImported: number; ambiguousLegacy: number;
+    adopted: number; tieBreakAdopted: number; seedMatched: number; supersededImported: number; ambiguousLegacy: number;
     newCustomers: number; customersTouched: number; draftPauses: number;
   };
   heldStatusWords: Record<string, number>;
   create: NewOrder[];
   updates: StatusUpdate[];
-  adopt: { legacyOrderId: string; invoiceNo: string; statusRaw: string; state: HistoryState; channel: "WEBSITE" | "UNKNOWN"; sourceRaw: string; productsText: string | null; courier: string | null; payment: string | null }[];
+  adopt: { legacyOrderId: string; invoiceNo: string; statusRaw: string; state: HistoryState; channel: "WEBSITE" | "UNKNOWN"; sourceRaw: string; productsText: string | null; itemsComplete: boolean; courier: string | null; payment: string | null }[];
   supersede: { legacyOrderId: string; invoiceNo: string }[];
   seedMatchedIds: string[];
   ambiguousLegacyIds: string[];
@@ -75,7 +76,7 @@ export async function planOrdersMonth(db: PrismaClient | Tx, ctx: OrdersMonthCon
 
   const counts: MonthPlan["counts"] = {
     skippedDraft: 0, skippedMerged: 0, skippedDuplicate: 0, heldInvalidPhone: 0, heldStatusWord: 0, test: 0, toCreate: 0, replacements: 0,
-    existingUnchanged: 0, existingUpdated: 0, phoneConflicts: 0, adopted: 0, seedMatched: 0, supersededImported: 0, ambiguousLegacy: 0,
+    existingUnchanged: 0, existingUpdated: 0, phoneConflicts: 0, adopted: 0, tieBreakAdopted: 0, seedMatched: 0, supersededImported: 0, ambiguousLegacy: 0,
     newCustomers: 0, customersTouched: 0, draftPauses: 0,
   };
   const heldStatusWords: Record<string, number> = {};
@@ -95,10 +96,11 @@ export async function planOrdersMonth(db: PrismaClient | Tx, ctx: OrdersMonthCon
     if (testReason({ phoneE164: r.ph, customerName: r.name, testPhones })) { counts.test++; continue; }
     const kind = invoiceKind(r.inv);
     kept.push({
+      // sourceRaw is the same text the daily upload writes, so an overlapping daily file changes nothing
       invoiceNo: r.inv, phone: r.ph, orderDate: new Date(r.at), total: r.tot, channel: kind === "WEBSITE" ? "WEBSITE" : "UNKNOWN",
-      sourceRaw: `history:${kind.toLowerCase()}`, statusRaw: `${r.os} | ${r.ss} | ${r.ops}`, state: status.state,
+      sourceRaw: "etaps export", statusRaw: `${r.os} | ${r.ss} | ${r.ops}`, state: status.state,
       isReplacement: replacementReason({ total: r.tot, limit: settings.REPLACEMENT_LIMIT as number }) !== null,
-      productsText: r.prod, courier: r.courier, payment: r.pay, name: r.name, city: r.city, address: r.addr,
+      productsText: r.prod, itemsComplete: r.prod !== null && !/see more products/i.test(r.prod), courier: r.courier, payment: r.pay, name: r.name, city: r.city, address: r.addr,
     });
   }
 
@@ -161,7 +163,7 @@ export async function planOrdersMonth(db: PrismaClient | Tx, ctx: OrdersMonthCon
   for (const a of adoption.adopt) {
     const k = freshByInvoice.get(a.invoiceNo)!;
     adoptedInvoices.add(a.invoiceNo);
-    adopt.push({ legacyOrderId: a.legacyOrderId, invoiceNo: a.invoiceNo, statusRaw: k.statusRaw, state: k.state, channel: k.channel, sourceRaw: k.sourceRaw, productsText: k.productsText, courier: k.courier, payment: k.payment });
+    adopt.push({ legacyOrderId: a.legacyOrderId, invoiceNo: a.invoiceNo, statusRaw: k.statusRaw, state: k.state, channel: k.channel, sourceRaw: k.sourceRaw, productsText: k.productsText, itemsComplete: k.itemsComplete, courier: k.courier, payment: k.payment });
   }
   counts.adopted = adopt.length;
   const seedMatchedIds: string[] = [];
@@ -174,10 +176,22 @@ export async function planOrdersMonth(db: PrismaClient | Tx, ctx: OrdersMonthCon
   }
   counts.seedMatched = seedMatchedIds.length;
   counts.supersededImported = supersede.length;
-  const ambiguousLegacyIds = adoption.ambiguous.map((a) => a.legacyOrderId);
+  // the owner's tie-break rules for what the exact rule called ambiguous (src/lib/history/tie-break.ts)
+  const tie = tieBreak(
+    adoption.ambiguous.map((x) => legacyById.get(x.legacyOrderId)!).map((l) => ({ id: l.id, phone: l.customerPhoneE164, orderDate: l.orderDate, total: l.total, isCallCreated: legacyKind(l) === "CALL_CREATED" })),
+    fresh.filter((k) => !k.isReplacement).map((k) => ({ invoiceNo: k.invoiceNo, phone: k.phone, orderDate: k.orderDate, total: k.total, cancelled: k.state === "CANCELLED" })),
+    adoptedInvoices,
+  );
+  for (const p of tie.pairs) {
+    const k = freshByInvoice.get(p.invoiceNo)!;
+    adopt.push({ legacyOrderId: p.legacyOrderId, invoiceNo: p.invoiceNo, statusRaw: k.statusRaw, state: k.state, channel: k.channel, sourceRaw: k.sourceRaw, productsText: k.productsText, itemsComplete: k.itemsComplete, courier: k.courier, payment: k.payment });
+  }
+  counts.tieBreakAdopted = tie.pairs.length;
+  counts.adopted = adopt.length;
+  const ambiguousLegacyIds = tie.left;
   counts.ambiguousLegacy = ambiguousLegacyIds.length;
 
-  const create: NewOrder[] = fresh.filter((k) => !adoptedInvoices.has(k.invoiceNo)).map((k) => ({ invoiceNo: k.invoiceNo, phone: k.phone, orderDate: k.orderDate, total: k.total, channel: k.channel, sourceRaw: k.sourceRaw, statusRaw: k.statusRaw, state: k.state, isReplacement: k.isReplacement, productsText: k.productsText, courier: k.courier, payment: k.payment }));
+  const create: NewOrder[] = fresh.filter((k) => !adoptedInvoices.has(k.invoiceNo)).map((k) => ({ invoiceNo: k.invoiceNo, phone: k.phone, orderDate: k.orderDate, total: k.total, channel: k.channel, sourceRaw: k.sourceRaw, statusRaw: k.statusRaw, state: k.state, isReplacement: k.isReplacement, productsText: k.productsText, itemsComplete: k.itemsComplete, courier: k.courier, payment: k.payment }));
   counts.toCreate = create.length;
   counts.replacements = create.filter((c) => c.isReplacement).length;
 
@@ -237,7 +251,7 @@ export async function applyOrdersMonth(db: PrismaClient, ctx: OrdersMonthContext
             INSERT INTO "Order" (id, "invoiceNo", "customerId", source, "orderDate", "totalAmount", "deliveryStatus", channel, "orderSourceRaw", "statusRaw", state,
               "productsText", courier, "paymentMethod", "itemsComplete", "isReplacement", "firstSeenAt", "lastSeenAt", "historyChunkId")
             SELECT v.id, v.invoice_no, v.customer_id, 'ETAPS'::"DataSource", (v.order_date::timestamptz AT TIME ZONE 'UTC'), v.total, v.delivery_status, v.channel::"OrderChannel",
-              v.source_raw, v.status_raw, v.state::"OrderState", v.products_text, v.courier, v.payment, false, v.is_replacement,
+              v.source_raw, v.status_raw, v.state::"OrderState", v.products_text, v.courier, v.payment, v.items_complete, v.is_replacement,
               (${exportEnd.toISOString()}::timestamptz AT TIME ZONE 'UTC'), (${exportEnd.toISOString()}::timestamptz AT TIME ZONE 'UTC'), ${chunkId}
             FROM (SELECT unnest(${batch.map(() => newId())}::text[]) AS id,
                          unnest(${f((o) => o.invoiceNo)}::text[]) AS invoice_no,
@@ -252,6 +266,7 @@ export async function applyOrdersMonth(db: PrismaClient, ctx: OrdersMonthContext
                          unnest(${f((o) => o.productsText)}::text[]) AS products_text,
                          unnest(${f((o) => o.courier)}::text[]) AS courier,
                          unnest(${f((o) => o.payment)}::text[]) AS payment,
+                         unnest(${f((o) => o.itemsComplete)}::boolean[]) AS items_complete,
                          unnest(${f((o) => o.isReplacement)}::boolean[]) AS is_replacement) AS v`;
         }
 
@@ -269,7 +284,7 @@ export async function applyOrdersMonth(db: PrismaClient, ctx: OrdersMonthContext
         for (const batch of chunksOf(plan.adopt, 1500)) {
           await tx.$executeRaw`
             UPDATE "Order" AS o SET "invoiceNo" = v.invoice_no, channel = v.channel::"OrderChannel", "orderSourceRaw" = v.source_raw, "statusRaw" = v.status_raw,
-              state = v.state::"OrderState", "deliveryStatus" = v.delivery_status, "productsText" = COALESCE(v.products_text, o."productsText"),
+              state = v.state::"OrderState", "deliveryStatus" = v.delivery_status, "productsText" = COALESCE(v.products_text, o."productsText"), "itemsComplete" = v.items_complete,
               courier = COALESCE(v.courier, o.courier), "paymentMethod" = COALESCE(v.payment, o."paymentMethod"),
               "firstSeenAt" = COALESCE(o."firstSeenAt", (${exportEnd.toISOString()}::timestamptz AT TIME ZONE 'UTC')),
               "lastSeenAt" = (${exportEnd.toISOString()}::timestamptz AT TIME ZONE 'UTC')
@@ -277,7 +292,8 @@ export async function applyOrdersMonth(db: PrismaClient, ctx: OrdersMonthContext
                          unnest(${batch.map((a) => a.channel)}::text[]) AS channel, unnest(${batch.map((a) => a.sourceRaw)}::text[]) AS source_raw,
                          unnest(${batch.map((a) => a.statusRaw)}::text[]) AS status_raw, unnest(${batch.map((a) => a.state)}::text[]) AS state,
                          unnest(${batch.map((a) => deliveryStatusText(a.state))}::text[]) AS delivery_status, unnest(${batch.map((a) => a.productsText)}::text[]) AS products_text,
-                         unnest(${batch.map((a) => a.courier)}::text[]) AS courier, unnest(${batch.map((a) => a.payment)}::text[]) AS payment) AS v
+                         unnest(${batch.map((a) => a.courier)}::text[]) AS courier, unnest(${batch.map((a) => a.payment)}::text[]) AS payment,
+                         unnest(${batch.map((a) => a.itemsComplete)}::boolean[]) AS items_complete) AS v
             WHERE o.id = v.id AND o."invoiceNo" IS NULL`;
         }
 

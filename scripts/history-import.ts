@@ -5,6 +5,7 @@
 //   aliases  --stage-dir D                                                                     register the call-agent names (new ones are PENDING)
 //   orders   --stage-dir D [--months 2026-01,2026-02]                                          apply the orders, one month = one transaction
 //   calls    --stage-dir D                                                                     apply the calls (only when every agent name is confirmed)
+//   near     [--dry-run]                                                                       the approved near-match pass for older orders still without an invoice
 //   credit                                                                                     credit manual orders from the call links
 // A database that is not on this computer needs the full live procedure (docs/HISTORY_IMPORT.md); this script refuses it
 // unless every safety check passes (src/lib/history/live-guard.ts). The database address is never printed.
@@ -16,6 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { checkRun, hostOfUrl, isLocalHost, type Receipt } from "@/lib/history/live-guard";
 import { stageCallFile, stageOrderFile, type StageManifest } from "@/lib/history/stage";
 import { applyOrdersMonth, planOrdersMonth, type OrdersMonthContext } from "@/lib/history/import-orders";
+import { applyNearMatches } from "@/lib/history/near-pass";
 import { applyCallsMonth, creditManualOrders, unconfirmedAliases, upsertAliases } from "@/lib/history/import-calls";
 import type { DateKey } from "@/lib/time";
 
@@ -143,6 +145,12 @@ async function main() {
       }
     }
     console.log("calls total", JSON.stringify(totals));
+    return;
+  }
+
+  if (cmd === "near") {
+    await guard(a["dry-run"] ? "dry-run" : "apply", a, manifest.map((m) => m.sha256));
+    console.log(JSON.stringify(await applyNearMatches(prisma, { actorId: null, dryRun: !!a["dry-run"] })));
     return;
   }
 
