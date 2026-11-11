@@ -32,6 +32,15 @@ describe("the history import never removes or overwrites existing data", () => {
     expect(text).toContain("checkRun(");
     expect(text).toContain("process.exit(3)");
   });
+  it("the script builds its own client from HISTORY_DATABASE_URL and checks the host before any query", () => {
+    const text = read("scripts/history-import.ts");
+    expect(text).toContain("HISTORY_DATABASE_URL");
+    expect(text).not.toContain("@/lib/prisma");
+    expect(text.indexOf("the host check comes first")).toBeLessThan(text.indexOf("const [c, o, pending, fp] = await Promise.all"));
+    for (const cmd of ["aliases", "orders", "calls", "credit", "near", "verify"]) expect(text).toContain(cmd);
+    expect(text).toContain("await guard(\"names\"");
+    expect(text).toContain("await guard(\"apply-calls\"");
+  });
   it("the old calls stay out of CallLog and out of the dashboards", () => {
     expect(read("src/lib/history/import-calls.ts")).not.toContain('"CallLog"');
     for (const file of ["src/lib/dashboard-metrics.ts", "src/lib/call-activity.ts"]) expect(read(file)).not.toContain("importedCall");

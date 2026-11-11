@@ -23,14 +23,14 @@ the live database waits for your explicit "go" in that message (ground rules 1, 
 2. **Temporary public access.** In Railway, switch on the database's public TCP access (the `proxy.rlwy.net` address). Note the
    host name. Paste the database URL only into the hidden prompt of your own PowerShell window (the same way as the backup).
    The script never prints it; I never see it.
-3. **Mandatory dry run against live.** `npm run history -- dry-run --target live --expect-host <host>`
+3. **Mandatory dry run against live.** `npx tsx scripts/history-import.ts plan --stage-dir <folder> --expect-host <host>` (exact lines: `docs/LIVE_RUN_TONIGHT.md`)
    - Reads the live database, writes nothing.
    - Shows the same report as the rehearsal (orders to create, adopt, hold; customers to create; calls; due-per-week).
    - Writes a **dry-run receipt** (a small file): the file fingerprints, the plan fingerprint, the live host, the migration
      state, the time.
 4. **You read the report.** If it is not what the rehearsal showed, we stop.
-5. **Apply, with a typed confirmation.** `npm run history -- apply --target live --expect-host <host> --receipt <file>
-   --backup-manifest <file> --confirm "IMPORT <host> <receipt-id>"`
+5. **Apply, with a typed confirmation.** `npx tsx scripts/history-import.ts orders` (then `near`, `calls`, `credit`) with `--stage-dir <folder> --expect-host <host> --receipt <file>
+   --backup-manifest <file> --confirm "IMPORT <host> <receipt-id>"`. The database address is read from `HISTORY_DATABASE_URL`, set only in your PowerShell window.
    The script refuses unless ALL of these hold:
    - the host in the database URL is exactly the `--expect-host` you typed;
    - the confirmation text matches the host and the receipt id exactly;
@@ -52,7 +52,7 @@ the live database waits for your explicit "go" in that message (ground rules 1, 
    can be listed; removing it would be a separate script that I show you and you approve.
 
 ## Later files (27 Oct, 10-11 Nov, and any overlap)
-- You give each order file its export date (`--exported-on 2026-11-11`). An order that is in an earlier file is matched by its
+- You give each order file its export date (`--orders file@2026-11-11` on the stage command). An order that is in an earlier file is matched by its
   invoice number: unchanged rows are skipped; a changed status is applied only if this export is newer than the one that
   last set it (an older export never overwrites a newer status).
 - Calls overlap the same way: an already imported call is skipped.
