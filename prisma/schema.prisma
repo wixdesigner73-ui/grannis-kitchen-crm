@@ -54,10 +54,11 @@ model User {
   auditLogs          AuditLog[]
   assignedCustomers  Customer[]
   customerNotes      CustomerNote[]
-  callLogs           CallLog[]          @relation("CallLogAgent")
-  recordedCallLogs   CallLog[]          @relation("CallLogRecordedBy")
-  correctedCallLogs  CallLog[]          @relation("CallLogCorrectedBy")
-  voidedOrders       Order[]            @relation("OrderVoidedBy")
+  callLogs           CallLog[]           @relation("CallLogAgent")
+  recordedCallLogs   CallLog[]           @relation("CallLogRecordedBy")
+  correctedCallLogs  CallLog[]           @relation("CallLogCorrectedBy")
+  voidedOrders       Order[]             @relation("OrderVoidedBy")
+  callAgentAliases   CallAgentAlias[]
   callbacks          Callback[]
   dailyAssignments   DailyAssignment[]
   campaigns          Campaign[]
@@ -264,6 +265,7 @@ model Customer {
   orders           Order[]
   notes            CustomerNote[]
   callLogs         CallLog[]
+  importedCalls    ImportedCall[]
   callbacks        Callback[]
   dailyAssignments DailyAssignment[]
   campaignMembers  CampaignMember[]
@@ -357,6 +359,12 @@ model Order {
   voidedBy   User?     @relation("OrderVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
   voidReason String?
 
+  // T-HISTORY: set on orders created by the history import (which month chunk), and the agent a manual order is credited to
+  // (a cleaned call-agent name, see CallAgentAlias) where a call that carries its Order ID shows that agent.
+  historyChunkId   String?
+  historyChunk     HistoryImportChunk? @relation(fields: [historyChunkId], references: [id], onDelete: SetNull)
+  creditedAgentKey String?
+
   items            OrderItem[]
   resultingCallLog CallLog?
 
@@ -368,6 +376,7 @@ model Order {
   @@index([createdByUsername])
   @@index([lastUploadId])
   @@index([supersededById])
+  @@index([historyChunkId])
 }
 
 enum OrderChannel {
@@ -846,4 +855,90 @@ model WhatsappExclusion {
 
   @@index([customerId, removedAt])
   @@index([uploadId])
+}
+
+// ---- T-HISTORY: one-time import of the etaps order and call history (docs/PLAN.md T-HISTORY). Additive only.
+
+enum CallDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum HistoryFileKind {
+  ORDERS
+  CALLS
+}
+
+enum HistoryChunkStatus {
+  PREVIEWED
+  APPLIED
+  FAILED
+}
+
+enum CallAgentKind {
+  PENDING // not confirmed yet: the call import will not run
+  USER // a current CRM agent (userId)
+  FORMER // a former agent
+  SYSTEM // an etaps / admin account
+}
+
+// One month of one file. The same file and month can be applied only once (re-running adds nothing).
+model HistoryImportChunk {
+  id          String             @id @default(cuid())
+  kind        HistoryFileKind
+  filename    String
+  fileSha256  String
+  chunkKey    String // "2026-03"
+  status      HistoryChunkStatus
+  rowsRead    Int
+  summary     Json
+  planHash    String?
+  createdById String?
+  createdAt   DateTime           @default(now())
+  appliedAt   DateTime?
+
+  orders Order[]
+  calls  ImportedCall[]
+
+  @@unique([fileSha256, chunkKey])
+}
+
+// A cleaned call-agent name (Miss / Mr / spaces removed) and who it is. The owner confirms each one before the call import.
+model CallAgentAlias {
+  key           String        @id // lower case; "" = calls with no agent
+  label         String
+  spellings     Json
+  callCount     Int           @default(0)
+  firstCallAt   DateTime?
+  lastCallAt    DateTime?
+  kind          CallAgentKind @default(PENDING)
+  userId        String?
+  user          User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  confirmedById String?
+  confirmedAt   DateTime?
+}
+
+// An old call from the etaps call log, kept apart from CallLog so dashboards, commission and the old assignment
+// engine are not affected. Only calls to known customers are stored.
+model ImportedCall {
+  id           String              @id @default(cuid())
+  customerId   String
+  customer     Customer            @relation(fields: [customerId], references: [id])
+  phoneE164    String
+  calledAt     DateTime
+  direction    CallDirection
+  result       CallResult
+  dropped      Boolean             @default(false)
+  durationSecs Int?
+  answeredSecs Int?
+  agentKey     String?
+  dedupeKey    String              @unique
+  sourceFile   String
+  externalId   String?
+  orderInvoice String?
+  chunkId      String?
+  chunk        HistoryImportChunk? @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, calledAt])
+  @@index([agentKey, calledAt])
 }
