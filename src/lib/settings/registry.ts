@@ -305,6 +305,21 @@ export const SETTINGS = {
     description: "A customer with only one purchase has no reorder cycle yet; they become due this many days after delivery.",
     default: 30, min: 1, max: 365,
   }),
+  STALE_ORDER_DAYS: intSetting({
+    key: "STALE_ORDER_DAYS", label: "Stale in-progress order after", section: "ORDERS_AND_CONTACT", unit: "days",
+    description: "An order still shipped or open after this many days is assumed to be old news: a shipped one counts as a delivered purchase, an open one is ignored. It no longer blocks contact.",
+    default: 45, min: 7, max: 365,
+  }),
+  DRAFT_WINDOW_DAYS: intSetting({
+    key: "DRAFT_WINDOW_DAYS", label: "Draft orders looked at", section: "ORDERS_AND_CONTACT", unit: "days",
+    description: "A draft order (not confirmed in etaps) is not a sale. Drafts newer than this many days may still be real buyers, so they pause contact.",
+    default: 30, min: 1, max: 365,
+  }),
+  DRAFT_BLOCK_DAYS: intSetting({
+    key: "DRAFT_BLOCK_DAYS", label: "Draft order pause", section: "ORDERS_AND_CONTACT", unit: "days",
+    description: "A customer with a recent draft order is not contacted until this many days after the draft's own date.",
+    default: 14, min: 0, max: 365,
+  }),
   UNRESOLVED_ORDER_ALERT_DAYS: intSetting({
     key: "UNRESOLVED_ORDER_ALERT_DAYS", label: "Unresolved order alert", section: "ORDERS_AND_CONTACT", unit: "days",
     description: "Orders still not final after this many days go on the manager's “check this” list.",

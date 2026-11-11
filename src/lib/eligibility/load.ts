@@ -7,7 +7,8 @@ import { legacyDeliveryState } from "@/lib/etaps/legacy-state";
 import { normalizePhone } from "@/lib/phone";
 import { isControlGroup } from "@/lib/whatsapp/control-group";
 import { getSettings, isSwitchOn } from "@/lib/settings/store";
-import { dbDateToDateKey, todayDbDate } from "@/lib/time";
+import { isStaleInProgress } from "@/lib/history/rules";
+import { dbDateToDateKey, karachiDateKey, todayDbDate } from "@/lib/time";
 
 type Db = Prisma.TransactionClient;
 
@@ -36,6 +37,8 @@ export async function findCustomerByPhone(db: Db, typed: string): Promise<{ id: 
 export async function loadEligibilityInputs(db: Db, customerIds: readonly string[], now: Date, controlPercent = 0): Promise<Map<string, EligibilityInput>> {
   const out = new Map<string, EligibilityInput>();
   const today = todayDbDate(now);
+  const dayKey = karachiDateKey(now);
+  const staleDays = (await getSettings(["STALE_ORDER_DAYS"], db)).STALE_ORDER_DAYS as number;
   for (let i = 0; i < customerIds.length; i += 1000) {
     const ids = customerIds.slice(i, i + 1000);
     const customers = await db.customer.findMany({
@@ -43,7 +46,7 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
       select: { id: true, name: true, phoneStatus: true, phoneE164: true, callPausedUntil: true, whatsappPausedUntil: true, pauseReasonKey: true, blacklisted: true, updatedAt: true },
     });
     const phones = customers.map((c) => c.phoneE164).filter((p): p is string => !!p);
-    const [stop, orders, calls, tests, agentList, excluded, sent, inBatch] = await Promise.all([
+    const [stop, orders, calls, importedCalls, tests, agentList, excluded, sent, inBatch] = await Promise.all([
       db.stopListEntry.findMany({ where: { customerId: { in: ids }, clearedAt: null }, select: { customerId: true, reason: true, addedAt: true, note: true }, orderBy: { addedAt: "asc" } }),
       db.order.findMany({
         where: { customerId: { in: ids }, supersededById: null, isTest: false, voidedAt: null },
@@ -51,6 +54,7 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
         orderBy: { orderDate: "desc" },
       }),
       db.callLog.findMany({ where: { customerId: { in: ids } }, select: { customerId: true, createdAt: true, outcomeKey: true, result: true }, orderBy: { createdAt: "desc" } }),
+      db.importedCall.findMany({ where: { customerId: { in: ids } }, select: { customerId: true, calledAt: true, result: true, direction: true }, orderBy: { calledAt: "desc" } }),
       db.testPhone.findMany({ where: { phoneE164: { in: phones } }, select: { phoneE164: true } }),
       db.dailyAssignment.findMany({ where: { customerId: { in: ids }, status: "PENDING", assignDate: today }, select: { customerId: true } }),
       db.whatsappExclusion.findMany({ where: { customerId: { in: ids }, removedAt: null }, select: { customerId: true, label: true, addedAt: true } }),
@@ -69,6 +73,7 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
     const stopBy = by(stop);
     const ordersBy = by(orders);
     const callsBy = by(calls);
+    const importedBy = by(importedCalls);
     const testSet = new Set(tests.map((t) => t.phoneE164));
     const agentSet = new Set(agentList.map((a) => a.customerId));
     const exclBy = new Map(excluded.map((e) => [e.customerId, e]));
@@ -87,11 +92,16 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
             ? [{ reason: "DONT_CALL_AGAIN" as const, addedAt: customer.updatedAt, note: "from the old blacklist" }]
             : stopRows.map((e) => ({ reason: e.reason, addedAt: e.addedAt, note: e.note })),
         pendingSales: [], // the pending-sales table arrives with T10
-        orders: (ordersBy.get(customer.id) ?? []).map((o) => ({
+        orders: (ordersBy.get(customer.id) ?? []).flatMap((o) => {
+          const state = o.invoiceNo ? o.state : legacyDeliveryState(o.deliveryStatus);
+          // an order still shipped / open long after its date was never updated: shipped counts as delivered, open is ignored
+          if (isStaleInProgress({ state, orderDate: o.orderDate }, dayKey, staleDays)) return state === "OPEN" ? [] : [{ ...o, staleDelivered: true }];
+          return [{ ...o, staleDelivered: false }];
+        }).map((o) => ({
           id: o.id,
           orderDate: o.orderDate,
           // an older order has no etaps state: its delivery text stands in for it (as in the customer totals)
-          state: o.invoiceNo ? o.state : legacyDeliveryState(o.deliveryStatus),
+          state: o.staleDelivered ? ("DELIVERED" as const) : o.invoiceNo ? o.state : legacyDeliveryState(o.deliveryStatus),
           isReplacement: o.isReplacement,
           isSynthetic: o.isSynthetic || o.source === "SEED",
           deliveredAt: o.deliveredAt,
@@ -99,7 +109,11 @@ export async function loadEligibilityInputs(db: Db, customerIds: readonly string
           channel: o.channel,
           invoiceNo: o.invoiceNo,
         })),
-        calls: (callsBy.get(customer.id) ?? []).map((c) => ({ at: c.createdAt, outcomeKey: c.outcomeKey, result: c.result, voided: false })),
+        calls: [
+          ...(callsBy.get(customer.id) ?? []).map((c) => ({ at: c.createdAt, outcomeKey: c.outcomeKey, result: c.result, voided: false })),
+          // T-HISTORY: calls from the etaps call log (results only; they do not touch the agents' dashboards)
+          ...(importedBy.get(customer.id) ?? []).map((c) => ({ at: c.calledAt, outcomeKey: "IMPORTED", result: c.result, voided: false })),
+        ],
         pauses: {
           callUntil: customer.callPausedUntil ? dbDateToDateKey(customer.callPausedUntil) : null,
           whatsappUntil: customer.whatsappPausedUntil ? dbDateToDateKey(customer.whatsappPausedUntil) : null,
