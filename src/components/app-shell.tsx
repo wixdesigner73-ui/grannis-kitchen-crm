@@ -26,6 +26,7 @@ const OWNER_LINKS = [
 // (uploads, Stop list, calendar ...); the existing screens above stay Owner-only until T4b.
 const MANAGER_LINKS = [
   { href: "/admin", label: "Dashboard" },
+  { href: "/admin/assignments", label: "Assignments" },
   { href: "/admin/callbacks", label: "Callbacks" },
   { href: "/admin/blacklist", label: "Blacklisted" },
   { href: "/admin/sales", label: "Record a sale" },
