@@ -159,7 +159,9 @@ export type GenerateAssignmentsResult = { assigned: number; agentsUsed: number; 
 
 export async function generateDailyAssignments(
   prisma: Prisma.TransactionClient,
-  date: Date = new Date()
+  date: Date = new Date(),
+  // T-ASSIGN: a top-up for chosen agents only (the others are left as they are), and who pressed the button
+  opts: { agentIds?: readonly string[]; actorId?: string | null } = {}
 ): Promise<GenerateAssignmentsResult> {
   // Eligibility cutoff is the *end* of today (Karachi), not the start —
   // nextContactDate is a full timestamp (e.g. "now" for a customer just
@@ -173,7 +175,7 @@ export async function generateDailyAssignments(
     getSetting("RECENT_ORDER_DAYS", prisma),
     // Off-duty agents keep their existing assigned leads but don't receive
     // new ones until the admin marks them back on duty.
-    prisma.user.findMany({ where: { role: "AGENT", agentStatus: "ACTIVE", onDuty: true }, select: { id: true } }),
+    prisma.user.findMany({ where: { role: "AGENT", agentStatus: "ACTIVE", onDuty: true, ...(opts.agentIds ? { id: { in: [...opts.agentIds] } } : {}) }, select: { id: true } }),
   ]);
   const { assignDate, eligibilityCutoff, recentOrderCutoff } = assignmentDayWindow(date, recentOrderDays);
   const agentIds = agents.map((a) => a.id);
@@ -220,6 +222,8 @@ export async function generateDailyAssignments(
       assignDate,
       leadCategory: p.leadCategory,
       status: "PENDING",
+      source: "ENGINE",
+      assignedById: opts.actorId ?? null,
     })),
   });
 

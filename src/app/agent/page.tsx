@@ -11,6 +11,9 @@ import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
 import { CallWorkspace } from "@/components/call-workspace";
 import { buildQueue } from "@/lib/workspace/db";
+import { explainEmptyQueue, isWorkingDay } from "@/lib/assign/labels";
+import { ranToday } from "@/lib/assign/db";
+import { getSetting } from "@/lib/settings/store";
 
 const customerSelect = {
   id: true,
@@ -96,6 +99,15 @@ export default async function AgentQueuePage({
   const assigned = Math.max(0, day.assigned - hidden);
   const used = Math.min(day.used, assigned);
   const remaining = todayQueueCount + carryForwardCount;
+  // Nothing to call: say why (the daily run was not pressed, the agent was not active or on duty when it ran, or older numbers went back to the pool).
+  const me = await prisma.user.findUnique({ where: { id: agentId }, select: { agentStatus: true, onDuty: true } });
+  const emptyReason =
+    !status && todayQueueCount === 0 && carryForward.length === 0
+      ? explainEmptyQueue({
+          newToday: todayQueueCount, carried: carryForward.length, carriedHidden: hidden, agentActive: me?.agentStatus === "ACTIVE", onDuty: me?.onDuty ?? true,
+          runToday: await ranToday(prisma, dayKey), workingDay: isWorkingDay(dayKey), workingDaysLimit: await getSetting("CARRY_FORWARD_MAX_WORKING_DAYS", prisma),
+        })
+      : null;
   const completionRate = assigned > 0 ? Math.round((used / assigned) * 100) : 0;
 
   // WORKSPACE_MODE ON: the list opens a call popup instead of the cards. OFF (the default): the cards below, as always.
@@ -114,6 +126,10 @@ export default async function AgentQueuePage({
           {formatUsed({ assigned, used })} used today · {todayQueueCount} new today · {carryForwardCount} carried forward
         </p>
       </div>
+
+      {emptyReason && (
+        <p role="status" className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">{emptyReason}</p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard label="Used / assigned today" value={formatUsed({ assigned, used })} />

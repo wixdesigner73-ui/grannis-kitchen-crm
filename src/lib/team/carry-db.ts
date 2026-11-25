@@ -95,7 +95,7 @@ export async function releaseCarried(db: Db, now: Date, actor: { id: string }, a
   }
   for (const [reason, ids] of byReason) {
     for (let i = 0; i < ids.length; i += CHUNK) {
-      await db.dailyAssignment.updateMany({ where: { id: { in: ids.slice(i, i + CHUNK) }, status: "PENDING" }, data: { status: "CANCELLED", endReason: reason } });
+      await db.dailyAssignment.updateMany({ where: { id: { in: ids.slice(i, i + CHUNK) }, status: "PENDING" }, data: { status: "CANCELLED", endReason: reason, endedAt: now } });
     }
   }
   const summary = summarizeCarry(planned.map((p) => p.decision));
@@ -107,7 +107,7 @@ export async function releaseCarried(db: Db, now: Date, actor: { id: string }, a
 
 // A deactivated agent's open numbers go back to the pool at once (whatever the carry switch says): nobody is working them.
 export async function returnAgentNumbers(db: Db, agentId: string, actor: { id: string }): Promise<number> {
-  const result = await db.dailyAssignment.updateMany({ where: { agentId, status: "PENDING" }, data: { status: "CANCELLED", endReason: "AGENT_DEACTIVATED" } });
+  const result = await db.dailyAssignment.updateMany({ where: { agentId, status: "PENDING" }, data: { status: "CANCELLED", endReason: "AGENT_DEACTIVATED", endedAt: new Date() } });
   if (result.count > 0) {
     await writeAudit(db, { actorId: actor.id, action: "AGENT_NUMBERS_RETURNED", targetType: "User", targetId: agentId, after: { returned: result.count } });
   }

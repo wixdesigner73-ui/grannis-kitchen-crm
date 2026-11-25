@@ -10,6 +10,8 @@ import { claimedSaleLines, claimedSalesPage, SALES_PAGE_SIZE } from "@/lib/team/
 import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
 import { formatItems, revenueByAgent, totalClaimed } from "@/lib/team/revenue";
+import { AssignmentBanner } from "@/components/assignment-banner";
+import { bannerFor } from "@/lib/assign/db";
 import { CorrectDispositionForm } from "@/components/correct-disposition-form";
 import { correctionStatuses, latestCallIdOf } from "@/lib/correction/db";
 
@@ -42,6 +44,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
   const statusRules = canCorrect ? await correctionStatuses(prisma) : [];
   const latestIds = canCorrect ? await latestCallIdOf(prisma, sales.rows.map((s) => s.customerId)) : new Set<string>();
 
+  const assignmentBanner = can(session.user.effectiveRole, "assignments.view") ? await bannerFor(prisma, new Date()) : null;
   const total = totalClaimed(lines);
   const byAgent = revenueByAgent(lines);
   const agents = await prisma.user.findMany({
@@ -82,6 +85,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="space-y-8">
+      {assignmentBanner && <AssignmentBanner banner={assignmentBanner} />}
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Dashboard</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Revenue, agents and today&apos;s calling at a glance.</p>

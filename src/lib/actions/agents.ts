@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireRole } from "@/lib/dal";
+import { requirePermission, requireRole } from "@/lib/dal";
 import { checkNewPassword, describePasswordProblems, hashPassword } from "@/lib/password";
 import { emailField, firstFailure, isValidId, textField } from "@/lib/validation";
 import { returnAgentNumbers } from "@/lib/team/carry-db";
@@ -38,7 +38,7 @@ export async function toggleAgentStatus(agentId: string) {
 // daily assignment engine. Existing assigned leads are left alone — the
 // admin reassigns those explicitly from the Assignments page if needed.
 export async function toggleAgentDuty(agentId: string) {
-  const session = await requireRole("ADMIN");
+  const session = await requirePermission("agents.duty"); // Owner and Manager
   if (!isValidId(agentId)) return;
 
   const agent = await prisma.user.findUnique({ where: { id: agentId } });
@@ -59,6 +59,8 @@ export async function toggleAgentDuty(agentId: string) {
 
   revalidatePath("/admin/agents");
   revalidatePath("/admin/assignments");
+  revalidatePath("/admin/users");
+  revalidatePath("/admin");
 }
 
 export type CreateAgentState = { error?: string; success?: string } | undefined;
