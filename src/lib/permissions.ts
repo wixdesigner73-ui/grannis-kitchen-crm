@@ -104,6 +104,16 @@ export const PERMISSIONS = {
   "callActivity.view": [O, M],
   "calls.correct": [O, M],
 
+  // assignments and agent history (T-ASSIGN). The Owner alone may override a refusal (never the Stop list or an invalid phone).
+  "assignments.view": [O, M], // Daily Assignments, the assigned-numbers record
+  "assignments.run": [O, M], // the daily run and the top-up of one agent
+  "assignments.manual": [O, M], // assign one number, a list, or move the remaining numbers to another agent
+  "assignments.override": [O],
+  "assignments.export": [O, M],
+  "agents.history": [O, M], // any agent's full record, current or deactivated
+  "agents.export": [O, M],
+  "agents.duty": [O, M], // On duty / Off duty for the day, and "Top up now"
+
   // capacity
   "capacity.view": [O, M],
   "hrReport.export": [O, M],

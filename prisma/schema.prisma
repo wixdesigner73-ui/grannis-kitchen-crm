@@ -51,18 +51,20 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  auditLogs          AuditLog[]
-  assignedCustomers  Customer[]
-  customerNotes      CustomerNote[]
-  callLogs           CallLog[]           @relation("CallLogAgent")
-  recordedCallLogs   CallLog[]           @relation("CallLogRecordedBy")
-  correctedCallLogs  CallLog[]           @relation("CallLogCorrectedBy")
-  voidedOrders       Order[]             @relation("OrderVoidedBy")
-  callAgentAliases   CallAgentAlias[]
-  callbacks          Callback[]
-  dailyAssignments   DailyAssignment[]
-  campaigns          Campaign[]
-  shopifyConnections ShopifyConnection[]
+  auditLogs            AuditLog[]
+  assignedCustomers    Customer[]
+  customerNotes        CustomerNote[]
+  callLogs             CallLog[]           @relation("CallLogAgent")
+  recordedCallLogs     CallLog[]           @relation("CallLogRecordedBy")
+  correctedCallLogs    CallLog[]           @relation("CallLogCorrectedBy")
+  voidedOrders         Order[]             @relation("OrderVoidedBy")
+  callAgentAliases     CallAgentAlias[]
+  assignmentsMade      DailyAssignment[]   @relation("AssignmentAssignedBy")
+  assignmentsMovedFrom DailyAssignment[]   @relation("AssignmentMovedFrom")
+  callbacks            Callback[]
+  dailyAssignments     DailyAssignment[]
+  campaigns            Campaign[]
+  shopifyConnections   ShopifyConnection[]
 
   @@index([role])
 }
@@ -642,9 +644,22 @@ model DailyAssignment {
   // T-AGENT: set when the agent pressed "Skip for now"; the number goes to the bottom of that day's list.
   skippedAt    DateTime?
 
+  // T-ASSIGN: how the row was made (null = before this feature = the daily engine, or an older manual assignment found in the
+  // audit log): ENGINE | MANUAL | MOVED. Who made a manual one, where a moved one came from, and the Owner's written reason when
+  // an ineligible number was assigned on purpose. endedAt = when a number was completed-by-return, moved or sent back to the pool.
+  source           String?
+  assignedById     String?
+  assignedBy       User?     @relation("AssignmentAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+  movedFromAgentId String?
+  movedFromAgent   User?     @relation("AssignmentMovedFrom", fields: [movedFromAgentId], references: [id], onDelete: SetNull)
+  overrideReason   String?
+  endedAt          DateTime?
+
   createdAt DateTime @default(now())
 
   @@index([agentId, assignDate])
+  @@index([status, assignDate])
+  @@index([assignedById])
   @@index([customerId, status])
   @@index([assignDate])
 }
