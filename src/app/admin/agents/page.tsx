@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getAgentPerformance } from "@/lib/dashboard-metrics";
 import { requirePermission } from "@/lib/dal";
 import { ToggleAgentStatusButton } from "@/components/toggle-agent-status-button";
@@ -40,7 +41,7 @@ export default async function TeamAnalyticsPage() {
           <tbody>
             {performance.map((p) => (
               <tr key={p.agent.id} className="border-b border-slate-100 dark:border-slate-800 align-top last:border-0">
-                <td className="px-2 py-2 font-medium text-slate-900 dark:text-slate-100">{p.agent.name}</td>
+                <td className="px-2 py-2 font-medium text-slate-900 dark:text-slate-100"><Link href={`/admin/agents/${p.agent.id}`} className="hover:underline">{p.agent.name}</Link></td>
                 <td className="px-2 py-2 text-slate-600 dark:text-slate-300">{p.agent.agentStatus}</td>
                 <td className="px-2 py-2">
                   <ToggleAgentDutyButton agentId={p.agent.id} onDuty={p.agent.onDuty} />

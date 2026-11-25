@@ -9,7 +9,7 @@ import { emailField, firstFailure, idField, textField } from "@/lib/validation";
 import { returnAgentNumbers } from "@/lib/team/carry-db";
 import type { Role } from "@/generated/prisma/enums";
 
-export type UserActionState = { error?: string; success?: string } | undefined;
+export type UserActionState = { error?: string; success?: string; topUpAgentId?: string } | undefined;
 
 // Creates a Manager, Agent or WhatsApp operator. Who may create which role is the
 // rule in src/lib/permissions.ts (creatableRoles). The new person gets a temporary
@@ -95,5 +95,7 @@ export async function setUserStatus(_state: UserActionState, formData: FormData)
 
   revalidatePath("/admin/users");
   revalidatePath("/admin/agents");
+  // a reactivated agent gets no numbers by themselves: the screen offers "Top up now" (the daily run for this agent only)
+  if (status === "ACTIVE" && target.role === "AGENT") return { success: `${target.name} reactivated. They have no numbers for today yet.`, topUpAgentId: target.id };
   return { success: status === "INACTIVE" ? `${target.name} deactivated.` : `${target.name} reactivated.` };
 }
