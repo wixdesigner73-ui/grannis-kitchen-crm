@@ -33,5 +33,7 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
+  // brand/ : only the logo image files directly inside /brand/ (the login page shows them to someone who is not signed in).
+  // Anything else under /brand, or a different file type, still goes through the proxy. src/lib/proxy-matcher.test.ts checks this.
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|brand/[\\w-]+\\.png$|brand/[\\w-]+\\.svg$|brand/[\\w-]+\\.jpg$|brand/[\\w-]+\\.webp$).*)"],
 };

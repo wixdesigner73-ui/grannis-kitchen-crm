@@ -11,6 +11,8 @@ import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
 import { formatItems, revenueByAgent, totalClaimed } from "@/lib/team/revenue";
 import { AssignmentBanner } from "@/components/assignment-banner";
+import { KpiIcon, type KpiIconName, type KpiTone } from "@/components/kpi-icon";
+import { getLook } from "@/lib/brand/look";
 import { bannerFor } from "@/lib/assign/db";
 import { CorrectDispositionForm } from "@/components/correct-disposition-form";
 import { correctionStatuses, latestCallIdOf } from "@/lib/correction/db";
@@ -44,6 +46,7 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
   const statusRules = canCorrect ? await correctionStatuses(prisma) : [];
   const latestIds = canCorrect ? await latestCallIdOf(prisma, sales.rows.map((s) => s.customerId)) : new Set<string>();
 
+  const newLook = (await getLook()).on; // T-BRAND: icons on the cards; with the switch OFF the cards are drawn as before
   const assignmentBanner = can(session.user.effectiveRole, "assignments.view") ? await bannerFor(prisma, new Date()) : null;
   const total = totalClaimed(lines);
   const byAgent = revenueByAgent(lines);
@@ -59,15 +62,15 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
     .sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
 
   // Cards with an href drill into another screen. The Call Activity browser is Owner-only for now.
-  const kpiCards: { label: string; value: string; href?: string; highlight?: boolean }[] = [
-    { label: "Assigned today", value: String(kpis.assigned) },
-    { label: "Attempted today", value: String(kpis.attempted), href: isOwner ? "/admin/reports/calls?range=today" : undefined },
-    { label: "Connected today", value: String(kpis.connected) },
-    { label: "No Answer today", value: String(kpis.noAnswer), href: isOwner ? "/admin/reports/calls?range=today&outcome=NO_ANSWER" : undefined, highlight: true },
-    { label: "Orders today", value: String(kpis.orders), href: isOwner ? "/admin/reports/calls?range=today&outcome=ORDERED" : undefined },
-    { label: "Conversion rate", value: `${kpis.conversionRate}%` },
-    { label: "Callbacks due today", value: String(kpis.callbacksDue), href: "/admin/callbacks" },
-    { label: "Overdue callbacks", value: String(kpis.callbacksOverdue), href: "/admin/callbacks" },
+  const kpiCards: { label: string; value: string; href?: string; highlight?: boolean; icon: KpiIconName; tone: KpiTone }[] = [
+    { label: "Assigned today", value: String(kpis.assigned), icon: "assigned", tone: "blue" },
+    { label: "Attempted today", value: String(kpis.attempted), href: isOwner ? "/admin/reports/calls?range=today" : undefined, icon: "phone", tone: "plum" },
+    { label: "Connected today", value: String(kpis.connected), icon: "connected", tone: "green" },
+    { label: "No Answer today", value: String(kpis.noAnswer), href: isOwner ? "/admin/reports/calls?range=today&outcome=NO_ANSWER" : undefined, highlight: true, icon: "noanswer", tone: "slate" },
+    { label: "Orders today", value: String(kpis.orders), href: isOwner ? "/admin/reports/calls?range=today&outcome=ORDERED" : undefined, icon: "orders", tone: "gold" },
+    { label: "Conversion rate", value: `${kpis.conversionRate}%`, icon: "percent", tone: "green" },
+    { label: "Callbacks due today", value: String(kpis.callbacksDue), href: "/admin/callbacks", icon: "bell", tone: "blue" },
+    { label: "Overdue callbacks", value: String(kpis.callbacksOverdue), href: "/admin/callbacks", icon: "alert", tone: "red" },
   ];
 
   const card = "rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5 shadow-sm";
@@ -94,18 +97,28 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
       <section className="space-y-4" aria-label="Revenue">
         <DashboardPeriodForm range={range} from={from} to={to} action="/admin" />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className={card}>
-            <p className="text-sm text-slate-600 dark:text-slate-300">Claimed revenue · {periodLabel}</p>
-            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{formatMoney(total.revenue)}</p>
-          </div>
-          <div className={card}>
-            <p className="text-sm text-slate-600 dark:text-slate-300">Orders recorded</p>
-            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{total.orders}</p>
-          </div>
-          <div className={card}>
-            <p className="text-sm text-slate-600 dark:text-slate-300">Average order value</p>
-            <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{formatMoney(total.orders > 0 ? total.revenue / total.orders : 0)}</p>
-          </div>
+          {[
+            { label: `Claimed revenue · ${periodLabel}`, value: formatMoney(total.revenue), icon: "money" as KpiIconName, tone: "gold" as KpiTone },
+            { label: "Orders recorded", value: String(total.orders), icon: "orders" as KpiIconName, tone: "green" as KpiTone },
+            { label: "Average order value", value: formatMoney(total.orders > 0 ? total.revenue / total.orders : 0), icon: "avg" as KpiIconName, tone: "blue" as KpiTone },
+          ].map((c) => (
+            <div key={c.label} className={card}>
+              {newLook ? (
+                <div className="gk-kpi">
+                  <KpiIcon name={c.icon} tone={c.tone} />
+                  <div>
+                    <p className="text-sm text-slate-600 dark:text-slate-300">{c.label}</p>
+                    <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{c.value}</p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{c.label}</p>
+                  <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{c.value}</p>
+                </>
+              )}
+            </div>
+          ))}
         </div>
         <p className="text-xs text-slate-600 dark:text-slate-300">
           Claimed: sales the agents recorded in the CRM with &ldquo;Ordered&rdquo;, counted on the day they were recorded (Karachi time). They are not yet confirmed by etaps or delivery.
@@ -216,11 +229,19 @@ export default async function AdminHomePage({ searchParams }: { searchParams: Pr
         <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Today&apos;s calling</h2>
         <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {kpiCards.map((c) => {
-            const body = (
+            const text = (
               <>
                 <p className="text-sm text-slate-600 dark:text-slate-300">{c.label}</p>
                 <p className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">{c.value}</p>
               </>
+            );
+            const body = newLook ? (
+              <div className="gk-kpi">
+                <KpiIcon name={c.icon} tone={c.tone} />
+                <div>{text}</div>
+              </div>
+            ) : (
+              text
             );
             const className = `rounded-xl border p-5 shadow-sm ${
               c.highlight ? "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950" : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"

@@ -123,7 +123,7 @@ describe("T-TEAM settings", () => {
 
 describe("switches and Owner-only settings", () => {
   it("there are seven switches and all default to OFF", () => {
-    expect(SWITCH_KEYS.sort()).toEqual(["CARRY_FORWARD_MODE", "LEDGER_MODE", "LISTS_MODE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
+    expect(SWITCH_KEYS.sort()).toEqual(["CARRY_FORWARD_MODE", "LEDGER_MODE", "LISTS_MODE", "NEW_LOOK_MODE", "NEW_LOOK_ORANGE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
     for (const key of SWITCH_KEYS) expect(SETTINGS[key].default).toBe(false);
   });
 

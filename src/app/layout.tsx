@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Manrope } from "next/font/google";
 import "./globals.css";
+import "./brand.css";
+import { getLook, lookHtmlProps } from "@/lib/brand/look";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -10,6 +12,15 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+// T-BRAND: the new look's font. next/font downloads it at build time and serves it from our own files (no request to Google from
+// the browser). preload is off and the class is added only while the New look switch is ON, so with the switch OFF nothing is loaded.
+const manrope = Manrope({
+  variable: "--font-manrope",
+  subsets: ["latin"],
+  display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -30,12 +41,16 @@ const themeInitScript = `
 })();
 `;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // T-BRAND: with the New look switch OFF this adds nothing to <html>.
+  const lookState = await getLook();
+  const look = lookHtmlProps(lookState);
   return (
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      {...look}
+      className={`${geistSans.variable} ${geistMono.variable} ${lookState.on ? manrope.variable : ""} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

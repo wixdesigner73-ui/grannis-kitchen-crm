@@ -2,6 +2,9 @@ import Link from "next/link";
 import { logout } from "@/lib/actions/auth";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ShellOffset } from "@/components/shell-offset";
+import { NavMenu } from "@/components/nav-menu";
+import { buildNav } from "@/lib/nav-groups";
+import { getLook } from "@/lib/brand/look";
 import { ROLE_LABELS, effectiveRole, type EffectiveRole } from "@/lib/permissions";
 import type { Role } from "@/generated/prisma/enums";
 
@@ -63,7 +66,7 @@ const WHATSAPP_SETUP_LINK = { href: "/admin/whatsapp", label: "WhatsApp setup" }
 // T-HISTORY: who each name in the old call log is (Owner and Manager; always there, it is needed before the import).
 const CALL_AGENTS_LINK = { href: "/admin/call-agents", label: "Call agent names" };
 
-export function AppShell({
+export async function AppShell({
   role,
   name,
   showUploads = false,
@@ -79,6 +82,45 @@ export function AppShell({
   const effective = effectiveRole(role);
   const isStaff = effective === "OWNER" || effective === "MANAGER";
   const links = isStaff ? [...LINKS[effective], RULES_LINK, ELIGIBILITY_LINK, WHATSAPP_FILE_LINK, WHATSAPP_SETUP_LINK, CALL_AGENTS_LINK, ...(showStopList ? [STOP_LIST_LINK] : []), ...(showUploads ? [UPLOADS_LINK] : [])] : LINKS[effective];
+
+  // T-BRAND: the new look is a dark bar with the logos and grouped menus; the same links, the same pages.
+  if ((await getLook()).on) {
+    return (
+      <div className="gk-shell min-h-screen">
+        <header id="app-header" className="gk-bar sticky top-0 z-30">
+          <ShellOffset targetId="app-header" />
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2.5">
+            <Link href={isStaff ? "/admin" : "/agent"} className="flex items-center gap-3" aria-label="Grannis Kitchen CRM home">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/gk-logo.png" alt="Grannis Kitchen" className="h-9 w-auto rounded-md bg-white px-1.5 py-0.5" />
+              <span className="sr-only">Grannis Kitchen CRM</span>
+            </Link>
+            <NavMenu items={buildNav(links)} />
+            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <ThemeToggle />
+              <span className="gk-bar-muted">
+                {name} · {ROLE_LABELS[effective]}
+              </span>
+              <Link href="/account/password" className="gk-bar-link">
+                Change password
+              </Link>
+              <form action={logout}>
+                <button type="submit" className="gk-bar-link">
+                  Sign out
+                </button>
+              </form>
+              <span className="gk-bar-muted flex items-center gap-2 border-l border-[var(--chrome-line)] pl-4 text-xs">
+                Powered by
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/brand/zcorebit-logo.png" alt="Zcorebit" className="h-5 w-auto rounded bg-white px-1" />
+              </span>
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">

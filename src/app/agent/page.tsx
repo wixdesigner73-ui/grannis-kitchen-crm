@@ -11,6 +11,8 @@ import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { formatUsed } from "@/lib/team/agent-day";
 import { CallWorkspace } from "@/components/call-workspace";
 import { buildQueue } from "@/lib/workspace/db";
+import { KpiIcon, type KpiIconName, type KpiTone } from "@/components/kpi-icon";
+import { getLook } from "@/lib/brand/look";
 import { explainEmptyQueue, isWorkingDay } from "@/lib/assign/labels";
 import { ranToday } from "@/lib/assign/db";
 import { getSetting } from "@/lib/settings/store";
@@ -99,6 +101,7 @@ export default async function AgentQueuePage({
   const assigned = Math.max(0, day.assigned - hidden);
   const used = Math.min(day.used, assigned);
   const remaining = todayQueueCount + carryForwardCount;
+  const newLook = (await getLook()).on; // T-BRAND
   // Nothing to call: say why (the daily run was not pressed, the agent was not active or on duty when it ran, or older numbers went back to the pool).
   const me = await prisma.user.findUnique({ where: { id: agentId }, select: { agentStatus: true, onDuty: true } });
   const emptyReason =
@@ -132,10 +135,10 @@ export default async function AgentQueuePage({
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <StatCard label="Used / assigned today" value={formatUsed({ assigned, used })} />
-        <StatCard label="Carried forward" value={carryForwardCount} />
-        <StatCard label="Remaining" value={remaining} />
-        <StatCard label="Completion rate" value={`${completionRate}%`} />
+        <StatCard label="Used / assigned today" value={formatUsed({ assigned, used })} icon="phone" tone="blue" newLook={newLook} />
+        <StatCard label="Carried forward" value={carryForwardCount} icon="carry" tone="gold" newLook={newLook} />
+        <StatCard label="Remaining" value={remaining} icon="remaining" tone="plum" newLook={newLook} />
+        <StatCard label="Completion rate" value={`${completionRate}%`} icon="done" tone="green" newLook={newLook} />
       </div>
 
       <form className="flex flex-wrap items-center gap-2" action="/agent">
@@ -250,11 +253,23 @@ export default async function AgentQueuePage({
   );
 }
 
-function StatCard({ label, value }: { label: string; value: string | number }) {
+function StatCard({ label, value, icon, tone, newLook }: { label: string; value: string | number; icon: KpiIconName; tone: KpiTone; newLook: boolean }) {
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-4 shadow-sm">
-      <p className="text-xs text-slate-600 dark:text-slate-300">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{value}</p>
+      {newLook ? (
+        <div className="gk-kpi">
+          <KpiIcon name={icon} tone={tone} />
+          <div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">{label}</p>
+            <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{value}</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{label}</p>
+          <p className="mt-1 text-2xl font-semibold text-slate-900 dark:text-slate-100">{value}</p>
+        </>
+      )}
     </div>
   );
 }

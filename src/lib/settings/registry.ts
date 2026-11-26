@@ -502,6 +502,18 @@ export const SETTINGS = {
     default: false,
   }),
 
+  // T-BRAND: the new look. OFF = today's screens exactly. The second switch picks the primary colour while the two variants are compared.
+  NEW_LOOK_MODE: boolSetting({
+    key: "NEW_LOOK_MODE", label: "New look switch", ...OWNER_SWITCH,
+    description: "ON: the dark top bar with grouped menus, the branded login and the new colours. OFF: the screens as they were.",
+    default: false,
+  }),
+  NEW_LOOK_ORANGE: boolSetting({
+    key: "NEW_LOOK_ORANGE", label: "New look: orange variant", ...OWNER_SWITCH,
+    description: "Only while the new look is ON. OFF = variant A (Grannis Kitchen terracotta). ON = variant B (Zcorebit orange).",
+    default: false,
+  }),
+
   // The carry-forward switch is turned on only from the Assignments screen, after its preview (hence not on the Business page).
   CARRY_FORWARD_MODE: boolSetting({
     key: "CARRY_FORWARD_MODE", label: "Carry-forward switch", ...OWNER_SWITCH, onBusinessPage: false,

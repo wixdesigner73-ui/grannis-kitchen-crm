@@ -124,6 +124,7 @@ export function CallLogForm({
                   key={s.key}
                   type="button"
                   role="radio"
+                  data-outcome={s.key}
                   aria-checked={active}
                   onClick={() => setOutcomeKey(s.key)}
                   className={`flex items-center gap-2 rounded-lg border px-3 py-3 text-left text-sm font-medium ${
