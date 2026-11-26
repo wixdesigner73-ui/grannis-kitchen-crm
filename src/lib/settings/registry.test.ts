@@ -58,6 +58,7 @@ describe("defaults come from docs/REQUIREMENTS.md (ground rule 8)", () => {
     ["OWNERSHIP_RELOCK_DAYS", 30],
     ["AGENT_DAILY_TARGET_PKR", 100000],
     ["LIST_GENERATION_TIME", "07:00"],
+    ["ASSIGNMENT_RUN_TIME", "08:30"],
     ["LATE_REPORT_ALERT_TIME", "07:00"],
     ["CALL_WINDOW_MINUTES", 90],
     ["BEST_TIME_MIN_CALLS", 4],
@@ -123,7 +124,7 @@ describe("T-TEAM settings", () => {
 
 describe("switches and Owner-only settings", () => {
   it("there are seven switches and all default to OFF", () => {
-    expect(SWITCH_KEYS.sort()).toEqual(["CARRY_FORWARD_MODE", "LEDGER_MODE", "LISTS_MODE", "NEW_LOOK_MODE", "NEW_LOOK_ORANGE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
+    expect(SWITCH_KEYS.sort()).toEqual(["AUTO_ASSIGN_MODE", "CARRY_FORWARD_MODE", "LEDGER_MODE", "LISTS_MODE", "NEW_LOOK_MODE", "NEW_LOOK_ORANGE", "PENDING_SALES_MODE", "RULES_MODE", "WHATSAPP_MODE", "WORKSPACE_MODE"]);
     for (const key of SWITCH_KEYS) expect(SETTINGS[key].default).toBe(false);
   });
 

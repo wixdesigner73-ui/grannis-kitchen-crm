@@ -47,9 +47,13 @@ describe("deactivating an agent returns their numbers in the same transaction", 
 });
 
 describe("the daily run re-checks carried numbers only when the switch is on", () => {
-  it("runDailyAssignment gates the release on CARRY_FORWARD_MODE", () => {
-    const text = read("lib/actions/assignment.ts");
+  // The run is shared by the button and the scheduler (lib/assign/run.ts); both must go through it.
+  it("the shared run gates the release on CARRY_FORWARD_MODE and checks before it assigns", () => {
+    const text = read("lib/assign/run.ts");
     expect(text).toContain('isSwitchOn("CARRY_FORWARD_MODE", tx)');
     expect(text.indexOf("releaseCarried")).toBeLessThan(text.indexOf("generateDailyAssignments(tx"));
+  });
+  it("runDailyAssignment (the button) uses the shared run", () => {
+    expect(read("lib/actions/assignment.ts")).toContain("runDailyCore(tx, now, session.user.id)");
   });
 });

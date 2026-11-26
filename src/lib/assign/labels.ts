@@ -61,15 +61,37 @@ export function explainEmptyQueue(i: QueueExplainInput): string | null {
   return "Today's assignment ran but no numbers reached you. Ask your manager to top you up.";
 }
 
-export type BannerInput = { workingDay: boolean; runToday: boolean; agentsWithoutNumbers: string[] };
+export type BannerInput = {
+  workingDay: boolean;
+  runToday: boolean;
+  agentsWithoutNumbers: string[];
+  // T-SCHEDULE (all optional, so the screens that do not know about the scheduler behave as before)
+  autoMode?: boolean; // the automatic switch is ON
+  overdue?: boolean; // the run time (plus a short grace) has passed
+  runTime?: string; // "08:30"
+  failure?: { when: string; message: string } | null; // the latest automatic run failed and no good run happened after it
+};
 
-// What the Owner and Manager see on the dashboard.
-export function assignmentBanner(i: BannerInput): { kind: "NOT_RUN" | "MISSING_AGENTS"; text: string } | null {
+export type BannerKind = "FAILED" | "NOT_RUN" | "MISSING_AGENTS";
+
+// What the Owner and Manager see on the dashboard. Red = something is wrong that a person must look at (the automatic run failed, or it
+// should have run and did not); amber = a normal reminder.
+export function assignmentBanner(i: BannerInput): { kind: BannerKind; tone: "red" | "amber"; text: string } | null {
+  // a failed automatic run shows on any day, until the next good run (by the scheduler or by hand)
+  if (i.failure) {
+    const why = i.failure.message ? ` (${i.failure.message.slice(0, 120)})` : "";
+    return { kind: "FAILED", tone: "red", text: `The automatic daily assignment failed on ${i.failure.when}${why}. It tries again every 10 minutes; you can also press Run now.` };
+  }
   if (!i.workingDay) return null;
-  if (!i.runToday) return { kind: "NOT_RUN", text: "Today's daily assignment has not been run yet, so agents have no new numbers." };
+  if (!i.runToday) {
+    if (i.autoMode && i.overdue) {
+      return { kind: "NOT_RUN", tone: "red", text: `The automatic daily assignment did not run at ${i.runTime ?? "the set time"}, so agents have no new numbers. Press Run now, and check the scheduler in Railway.` };
+    }
+    return { kind: "NOT_RUN", tone: "amber", text: "Today's daily assignment has not been run yet, so agents have no new numbers." };
+  }
   if (i.agentsWithoutNumbers.length > 0) {
     const names = i.agentsWithoutNumbers.slice(0, 5).join(", ") + (i.agentsWithoutNumbers.length > 5 ? ` and ${i.agentsWithoutNumbers.length - 5} more` : "");
-    return { kind: "MISSING_AGENTS", text: `${i.agentsWithoutNumbers.length} active agent${i.agentsWithoutNumbers.length === 1 ? " has" : "s have"} no new numbers today (${names}). Top them up.` };
+    return { kind: "MISSING_AGENTS", tone: "amber", text: `${i.agentsWithoutNumbers.length} active agent${i.agentsWithoutNumbers.length === 1 ? " has" : "s have"} no new numbers today (${names}). Top them up.` };
   }
   return null;
 }

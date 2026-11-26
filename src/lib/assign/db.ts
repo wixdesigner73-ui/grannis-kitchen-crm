@@ -8,7 +8,9 @@ import { categorizeCustomer, generateDailyAssignments } from "@/lib/assignment";
 import { evaluateEligibility } from "@/lib/eligibility/evaluate";
 import { loadEligibilityConfig, loadEligibilityInputs } from "@/lib/eligibility/load";
 import { chunksOf } from "@/lib/etaps/customer-totals";
-import { karachiDayRange, todayDateKey, todayDbDate, dateKeyToDbDate, type DateKey } from "@/lib/time";
+import { formatKarachi, karachiDayRange, minutesSinceMidnightKarachi, todayDateKey, todayDbDate, dateKeyToDbDate, type DateKey } from "@/lib/time";
+import { isOverdue } from "@/lib/schedule/decide";
+import { getSetting, isSwitchOn } from "@/lib/settings/store";
 import { usedOfAssignedByAgent } from "@/lib/team/agent-day-db";
 import { assignmentBanner, isWorkingDay, remainingFor } from "@/lib/assign/labels";
 import type { ParsedList } from "@/lib/assign/phone-list";
@@ -280,13 +282,30 @@ export async function dailyTable(db: Db, day: DateKey): Promise<DayRow[]> {
   });
 }
 
-export type BannerData = { kind: "NOT_RUN" | "MISSING_AGENTS"; text: string; agents: { id: string; name: string }[] };
+export type BannerData = { kind: "FAILED" | "NOT_RUN" | "MISSING_AGENTS"; tone: "red" | "amber"; text: string; agents: { id: string; name: string }[] };
 
 // The dashboard banner for the Owner and Manager (pure wording in labels.ts).
 export async function bannerFor(db: Db, now: Date): Promise<BannerData | null> {
   const day = todayDateKey(now);
-  if (!isWorkingDay(day)) return null;
-  const [run, without] = await Promise.all([ranToday(db, day), agentsWithoutNumbers(db, day)]);
-  const b = assignmentBanner({ workingDay: true, runToday: run, agentsWithoutNumbers: without.map((a) => a.name) });
+  const [lastFailure, lastRun, autoMode, runTime] = await Promise.all([
+    db.auditLog.findFirst({ where: { action: "AUTO_ASSIGNMENT_FAILED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true, metadata: true } }),
+    db.auditLog.findFirst({ where: { action: "RUN_DAILY_ASSIGNMENT" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    isSwitchOn("AUTO_ASSIGN_MODE", db),
+    getSetting("ASSIGNMENT_RUN_TIME", db),
+  ]);
+  // A failure counts until a good run (automatic or by hand) happens after it.
+  const failed = lastFailure && (!lastRun || lastFailure.createdAt > lastRun.createdAt) ? lastFailure : null;
+  const message = failed && failed.metadata && typeof failed.metadata === "object" && !Array.isArray(failed.metadata) ? String((failed.metadata as Record<string, unknown>).message ?? "") : "";
+  const working = isWorkingDay(day);
+  const [run, without] = working ? await Promise.all([ranToday(db, day), agentsWithoutNumbers(db, day)]) : [true, []];
+  const b = assignmentBanner({
+    workingDay: working,
+    runToday: run,
+    agentsWithoutNumbers: without.map((a) => a.name),
+    autoMode,
+    overdue: isOverdue({ minutesNow: minutesSinceMidnightKarachi(now), runTime }),
+    runTime,
+    failure: failed ? { when: formatKarachi(failed.createdAt), message } : null,
+  });
   return b ? { ...b, agents: run ? without : [] } : null;
 }

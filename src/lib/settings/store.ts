@@ -49,7 +49,7 @@ export async function getSettings(keys: readonly SettingKey[], db: Db): Promise<
   return out;
 }
 
-export async function isSwitchOn(key: "LEDGER_MODE" | "RULES_MODE" | "PENDING_SALES_MODE" | "LISTS_MODE" | "WORKSPACE_MODE" | "WHATSAPP_MODE" | "CARRY_FORWARD_MODE" | "NEW_LOOK_MODE" | "NEW_LOOK_ORANGE", db: Db): Promise<boolean> {
+export async function isSwitchOn(key: "LEDGER_MODE" | "RULES_MODE" | "PENDING_SALES_MODE" | "LISTS_MODE" | "WORKSPACE_MODE" | "WHATSAPP_MODE" | "CARRY_FORWARD_MODE" | "NEW_LOOK_MODE" | "NEW_LOOK_ORANGE" | "AUTO_ASSIGN_MODE", db: Db): Promise<boolean> {
   return getSetting(key, db);
 }
 

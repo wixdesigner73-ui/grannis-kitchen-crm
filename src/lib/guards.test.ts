@@ -231,6 +231,7 @@ describe("route handlers under /api", () => {
     "app/api/csp-report/route.ts": "browser violation reports; logs one safe line",
     "app/api/session/invalid/route.ts": "clears a revoked session cookie",
     "app/api/shopify/webhooks/route.ts": "Shopify calls it; protected by the HMAC signature check",
+    "app/api/cron/daily-assignment/route.ts": "Railway's scheduler calls it; protected by the CRON_SECRET bearer check (the secret is checked before anything else)",
   };
 
   const routes = walk(path.join(SRC, "app", "api"), (f) => f.endsWith("route.ts"));

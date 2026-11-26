@@ -386,6 +386,11 @@ export const SETTINGS = {
     description: "When the daily lists are made on working days (Karachi time), once the previous day's report is loaded.",
     default: "07:00",
   }),
+  ASSIGNMENT_RUN_TIME: timeSetting({
+    key: "ASSIGNMENT_RUN_TIME", label: "Automatic assignment time", section: "TARGETS_AND_TIMING",
+    description: "When the automatic daily assignment runs on working days (Karachi time), if the automatic switch is ON. If a run fails it is tried again every 10 minutes.",
+    default: "08:30",
+  }),
   LATE_REPORT_ALERT_TIME: timeSetting({
     key: "LATE_REPORT_ALERT_TIME", label: "Late-report alert time", section: "TARGETS_AND_TIMING",
     description: "If the daily report has not arrived by this time (Karachi), the manager gets a warning.",
@@ -499,6 +504,13 @@ export const SETTINGS = {
   WHATSAPP_MODE: boolSetting({
     key: "WHATSAPP_MODE", label: "WhatsApp switch", ...OWNER_SWITCH,
     description: "ON: the WhatsApp daily file is built and customers in today's batch are kept out of agent lists.",
+    default: false,
+  }),
+
+  // T-SCHEDULE: the automatic daily assignment. OFF = nothing automatic; the Owner or Manager presses "Run now" as before.
+  AUTO_ASSIGN_MODE: boolSetting({
+    key: "AUTO_ASSIGN_MODE", label: "Automatic daily assignment switch", ...OWNER_SWITCH,
+    description: "ON: the daily assignment runs by itself at the run time, Monday to Saturday (Karachi). Turn it on only after the scheduler is set up in Railway (docs/SCHEDULER.md).",
     default: false,
   }),
 

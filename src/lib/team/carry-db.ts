@@ -86,7 +86,7 @@ export const carryHash = (preview: Pick<CarryPreview, "total" | "kept" | "return
   planFingerprint({ total: preview.total, kept: preview.kept, returned: preview.returned, byReason: preview.byReason });
 
 // Cancels the numbers that must go back to the pool. One audit entry holds the counts. Returns how many went back.
-export async function releaseCarried(db: Db, now: Date, actor: { id: string }, action = "CARRY_FORWARD_RETURNED"): Promise<CarrySummary> {
+export async function releaseCarried(db: Db, now: Date, actor: { id: string | null }, action = "CARRY_FORWARD_RETURNED"): Promise<CarrySummary> {
   const planned = await planCarry(db, now);
   const byReason = new Map<CarryReason, string[]>();
   for (const p of planned) {
