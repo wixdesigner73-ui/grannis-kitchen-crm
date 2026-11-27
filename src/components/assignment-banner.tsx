@@ -13,6 +13,12 @@ export function AssignmentBanner({ banner }: { banner: BannerData }) {
     <div role="alert" className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 ${box}`}>
       <div className={`max-w-3xl text-sm ${ink}`}>
         <p className="font-medium">{banner.text}</p>
+        {banner.details && (
+          <details className="mt-1 text-xs">
+            <summary className="cursor-pointer underline">Details</summary>
+            <p className="mt-1 max-w-2xl break-words">{banner.details}</p>
+          </details>
+        )}
         <p className="mt-0.5 text-xs">
           <Link href="/admin/assignments" className="underline">Daily Assignments</Link>
         </p>

@@ -1,6 +1,6 @@
 // T-ASSIGN: plain words for the assigned-numbers record, the queue explanation and the dashboard banner. Pure.
 
-import { dateKeyWeekday, daysBetweenDateKeys, type DateKey } from "@/lib/time";
+import { dateKeyWeekday, daysBetweenDateKeys, type DateKey, karachiParts, karachiDateKey } from "@/lib/time";
 
 export type AssignmentRowFacts = {
   source: string | null; // ENGINE | MANUAL | MOVED | null (older)
@@ -69,23 +69,33 @@ export type BannerInput = {
   autoMode?: boolean; // the automatic switch is ON
   overdue?: boolean; // the run time (plus a short grace) has passed
   runTime?: string; // "08:30"
-  failure?: { when: string; message: string } | null; // the latest automatic run failed and no good run happened after it
+  failure?: { when: string; message: string } | null; // the latest automatic run failed and no good run happened after it; when = "08:40" or "25 Nov, 08:40"
 };
 
 export type BannerKind = "FAILED" | "NOT_RUN" | "MISSING_AGENTS";
 
 // What the Owner and Manager see on the dashboard. Red = something is wrong that a person must look at (the automatic run failed, or it
-// should have run and did not); amber = a normal reminder.
-export function assignmentBanner(i: BannerInput): { kind: BannerKind; tone: "red" | "amber"; text: string } | null {
+// should have run and did not); amber = a normal reminder. The plain sentence is for everybody who sees the banner; the technical reason
+// is in `details`, shown behind a "Details" link (the banner itself is only shown to the Owner and the Manager).
+export function assignmentBanner(i: BannerInput): { kind: BannerKind; tone: "red" | "amber"; text: string; details?: string } | null {
   // a failed automatic run shows on any day, until the next good run (by the scheduler or by hand)
   if (i.failure) {
-    const why = i.failure.message ? ` (${i.failure.message.slice(0, 120)})` : "";
-    return { kind: "FAILED", tone: "red", text: `The automatic daily assignment failed on ${i.failure.when}${why}. It tries again every 10 minutes; you can also press Run now.` };
+    return {
+      kind: "FAILED",
+      tone: "red",
+      text: `Automatic assignment failed at ${i.failure.when}. Press Run now.`,
+      details: `It tries again every 10 minutes while the automatic switch is on, and a good run (automatic or Run now) clears this message. Technical message: ${i.failure.message.trim() || "none was recorded"}`,
+    };
   }
   if (!i.workingDay) return null;
   if (!i.runToday) {
     if (i.autoMode && i.overdue) {
-      return { kind: "NOT_RUN", tone: "red", text: `The automatic daily assignment did not run at ${i.runTime ?? "the set time"}, so agents have no new numbers. Press Run now, and check the scheduler in Railway.` };
+      return {
+        kind: "NOT_RUN",
+        tone: "red",
+        text: `The automatic assignment did not run at ${i.runTime ?? "the set time"}. Press Run now.`,
+        details: "Agents have no new numbers yet. Check that the scheduler service in Railway is running and its secret matches (docs/SCHEDULER.md).",
+      };
     }
     return { kind: "NOT_RUN", tone: "amber", text: "Today's daily assignment has not been run yet, so agents have no new numbers." };
   }
@@ -94,6 +104,15 @@ export function assignmentBanner(i: BannerInput): { kind: BannerKind; tone: "red
     return { kind: "MISSING_AGENTS", tone: "amber", text: `${i.agentsWithoutNumbers.length} active agent${i.agentsWithoutNumbers.length === 1 ? " has" : "s have"} no new numbers today (${names}). Top them up.` };
   }
   return null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// "08:40" for something that happened today (Karachi), "25 Nov, 08:40" for an earlier day.
+export function shortWhen(at: Date, now: Date): string {
+  const p = karachiParts(at);
+  const hhmm = `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+  return karachiDateKey(at) === karachiDateKey(now) ? hhmm : `${p.day} ${MONTHS[p.month - 1]}, ${hhmm}`;
 }
 
 // Remaining for the Daily Assignments screen: what is still open today; for a past day, what was assigned and not called that day.

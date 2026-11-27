@@ -13,7 +13,8 @@ import { CallWorkspace } from "@/components/call-workspace";
 import { buildQueue } from "@/lib/workspace/db";
 import { KpiIcon, type KpiIconName, type KpiTone } from "@/components/kpi-icon";
 import { getLook } from "@/lib/brand/look";
-import { explainEmptyQueue, isWorkingDay } from "@/lib/assign/labels";
+import { explainEmptyQueue } from "@/lib/assign/labels";
+import { agentDayForDisplay } from "@/lib/assign/calendar-db";
 import { ranToday } from "@/lib/assign/db";
 import { getSetting } from "@/lib/settings/store";
 
@@ -108,7 +109,7 @@ export default async function AgentQueuePage({
     !status && todayQueueCount === 0 && carryForward.length === 0
       ? explainEmptyQueue({
           newToday: todayQueueCount, carried: carryForward.length, carriedHidden: hidden, agentActive: me?.agentStatus === "ACTIVE", onDuty: me?.onDuty ?? true,
-          runToday: await ranToday(prisma, dayKey), workingDay: isWorkingDay(dayKey), workingDaysLimit: await getSetting("CARRY_FORWARD_MAX_WORKING_DAYS", prisma),
+          runToday: await ranToday(prisma, dayKey), workingDay: (await agentDayForDisplay(prisma, dayKey)).working, workingDaysLimit: await getSetting("CARRY_FORWARD_MAX_WORKING_DAYS", prisma),
         })
       : null;
   const completionRate = assigned > 0 ? Math.round((used / assigned) * 100) : 0;

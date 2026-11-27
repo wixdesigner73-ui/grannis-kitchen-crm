@@ -122,6 +122,7 @@ describe("every admin page and area layout checks the permission", () => {
       "app/admin/call-agents/page.tsx": "etapsUsers.map",
       "app/admin/assignments/page.tsx": "assignments.view", // T-ASSIGN: the Manager runs and watches the daily assignment too
       "app/admin/assignments/record/page.tsx": "assignments.view",
+      "app/admin/assignments/holidays/page.tsx": "calendar.edit", // the agents' holidays
       "app/admin/assignments/manual/page.tsx": "assignments.manual",
       "app/admin/agents/[id]/page.tsx": "agents.history",
       "app/admin/disposition-rules/page.tsx": "settings.rules",

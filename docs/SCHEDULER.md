@@ -8,7 +8,7 @@
 - The call is protected by a secret (`CRON_SECRET`) that lives **only in Railway variables**. It is never in the code, in `.env` files in the repository, in logs or in this chat.
 - A wrong or missing secret gets a bare "401" and nothing happens.
 - With the **Automatic daily assignment switch OFF** (the default) the CRM ignores the scheduler completely. Pressing **Run now** works either way.
-- Every automatic run is written to the audit log (no person as actor; the entry says `source: SCHEDULE`). A failure is written as `AUTO_ASSIGNMENT_FAILED` and shows a **red banner** on the dashboard (Owner and Manager) until the next good run. There is no email.
+- Every automatic run is written to the audit log (no person as actor; the entry says `source: SCHEDULE`). A failure is written as `AUTO_ASSIGNMENT_FAILED` and shows a **red banner** on the dashboard (Owner and Manager only): "Automatic assignment failed at HH:MM. Press Run now." The technical reason is behind a **Details** link in the banner. It stays until the next good run. There is no email.
 
 ---
 
@@ -58,7 +58,7 @@ That means: the call arrived and the CRM correctly did nothing because the switc
 | `200 {"status":"skipped","reason":"TOO_EARLY"}` | switch is ON, it is before the run time | normal |
 | `200 {"status":"skipped","reason":"ALREADY_RAN"}` | today's assignment already ran (by you or by the scheduler) | normal |
 | `200 {"status":"ran","assigned":...}` | it just ran | normal |
-| `500 {"status":"failed"}` | the run failed; the reason is on the CRM dashboard banner and in the audit log | see the red banner |
+| `500 {"status":"failed"}` | the run failed; the reason is on the CRM dashboard banner and in the audit log | see the red banner (open **Details** for the reason) |
 
 ### 5. Turn it on in the CRM
 1. CRM → **Business settings**: check **Automatic assignment time** (default 08:30) and change it if you want.
@@ -74,14 +74,11 @@ Make a new one (step 1), update `CRON_SECRET` on **both** services, and let both
 ---
 
 ## If the Docker image option does not work for you
-Use the repository script instead (this builds the project, so it is slower to deploy):
-1. **+ New** → **GitHub Repo** → this repository and the branch the CRM uses → name it `scheduler`.
-2. Variables: the same two. Settings: Custom Start Command `node scripts/cron-ping.mjs`, Cron Schedule `*/10 * * * *`, no healthcheck, restart policy Never, no Config File path, and under Build a custom build command `true` so it does not rebuild the whole CRM.
-3. Under Watch Paths put `scripts/cron-ping.mjs` so a normal CRM release does not redeploy it.
+Tell me. Your CRM is deployed with `railway up` (not from GitHub), so a second service built from the repository would also receive the repository's `railway.json` (its start command and its `/api/health` check), which a scheduler must not have. The safe alternative is a tiny separate folder containing only `scripts/cron-ping.mjs`, uploaded with `railway up` to the scheduler service. I will write exact steps for that if you need them.
 
 ## Things to know
-- **Days off:** only **Sunday** is a day off for it (the same rule as the dashboard banner). A public holiday is not known to it: on that day it would still run. Turn the switch OFF for a holiday, or tell me and I will connect it to the duty calendar.
+- **Days off and holidays:** the automatic run skips **Sundays** and every day on the agents' calendar that is a holiday or closure. Enter holidays in the CRM under **Assignments > Agent holidays** (Owner and Manager; each entry is audited). On such a day the dashboard does not ask for a run and the agents' queue says it is a day off. The **Run now** button still works on a holiday if you decide to. The WhatsApp operator's calendar is separate and does not affect agents. If the agents' weekly hours are ever set (a later duty-calendar screen), they are respected too.
 - **Overlap:** Railway skips a run if the previous one is still going, but it is not a strict lock. The CRM takes its own database lock, so two overlapping calls can never run the assignment twice.
 - **A late start is fine:** if Railway is down at 08:30, the first call after it recovers does the run (any time later the same day).
 - **Failure banner stays until a good run**, whether the scheduler or a person's **Run now** makes it. It also turns red (not amber) when the automatic switch is ON and the run is more than 30 minutes late.
-- **What I tested** (on a restored copy of the 25 Nov backup, never on live): wrong and missing secret refused; switch OFF, too early and already-ran do nothing; a forced failure gives 500, one log entry per hour, no error text in the response and a red banner; three simultaneous calls run exactly once; all 8 active on-duty agents received 100 numbers, 341 carried numbers were re-checked and returned to the pool in the same call, nobody inactive or off duty received numbers, no customer is open with two agents; a second call and the **Run now** button then change nothing.
+- **What I tested** (on a restored copy of the 25 Nov backup, never on live): wrong and missing secret refused; switch OFF, too early and already-ran do nothing; a forced failure gives 500, one log entry per hour, no error text in the response, and the plain red banner (technical text only behind Details, visible to Owner and Manager, never to an agent); a holiday entered on the screen makes the scheduler skip with "NOT_WORKING_DAY" (nothing created, no banner) and removing it lets the next call run; a past date and a duplicate day are refused; three simultaneous calls run exactly once; the 4 active on-duty agents of that backup (Alishba, Haris, Huma, Laiba) received 100 numbers each, 341 carried numbers were re-checked and returned to the pool in the same call, nobody inactive or off duty received numbers, no customer is open with two agents; a second call and the **Run now** button then change nothing.

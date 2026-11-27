@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { writeAudit } from "@/lib/audit";
 import { ranToday } from "@/lib/assign/db";
-import { isWorkingDay } from "@/lib/assign/labels";
+import { agentDayFor } from "@/lib/assign/calendar-db";
 import { runDailyCore } from "@/lib/assign/run";
 import { decideScheduledRun, type ScheduleSkipReason } from "@/lib/schedule/decide";
 import { getSetting, isSwitchOn } from "@/lib/settings/store";
@@ -31,7 +31,9 @@ export async function runScheduled(client: PrismaClient, now: Date = new Date())
         const day = todayDateKey(now);
         const decision = decideScheduledRun({
           switchOn,
-          workingDay: isWorkingDay(day),
+          // the agents' calendar: Sunday and any holiday or closure entered for them. A broken calendar row throws, so the run fails
+          // loudly (red banner) instead of quietly running on a day nobody works.
+          workingDay: (await agentDayFor(tx, day)).working,
           minutesNow: minutesSinceMidnightKarachi(now),
           runTime,
           ranToday: await ranToday(tx, day),

@@ -67,6 +67,7 @@ export default async function AssignmentsPage({ searchParams }: { searchParams: 
           <div className="flex gap-3 text-sm">
             <Link href="/admin/assignments/manual" className="text-slate-700 dark:text-slate-200 underline">Assign by hand</Link>
             <Link href="/admin/assignments/record" className="text-slate-700 dark:text-slate-200 underline">Assigned numbers record</Link>
+            {can(session.user.effectiveRole, "calendar.edit") && <Link href="/admin/assignments/holidays" className="text-slate-700 dark:text-slate-200 underline">Agent holidays</Link>}
           </div>
         </div>
       </div>
