@@ -6,13 +6,21 @@ import { writeAudit } from "@/lib/audit";
 import { planFingerprint } from "@/lib/etaps/plan-hash";
 import { assignmentDayWindow } from "@/lib/assignment";
 import { getSetting } from "@/lib/settings/store";
-import { dbDateToDateKey, karachiDateKey } from "@/lib/time";
+import { dateKeyToDbDate, dbDateToDateKey, karachiDateKey, type DateKey } from "@/lib/time";
+import { toCalendarData } from "@/lib/whatsapp/calendar-data";
 import { decideCarry, summarizeCarry, type CarryDecision, type CarryReason, type CarrySummary } from "@/lib/team/carry-forward";
 
 type Db = Prisma.TransactionClient;
 
-// Until the duty-calendar screen exists (T13) the agents work Monday to Saturday, exactly like the disposition rules do.
-const AGENT_CALENDAR = { schedules: [], closures: [] } as const;
+// The agents' group calendar decides which days count towards the carry limit: the weekly hours (default Monday to Saturday) and the
+// holidays entered on Assignments > Agent holidays. One person's own leave does not count (it is not the group's day off).
+async function loadAgentCalendar(db: Db, fromDay: DateKey) {
+  const [schedules, closures] = await Promise.all([
+    db.dutySchedule.findMany({ where: { scope: "AGENTS", userId: null } }),
+    db.calendarClosure.findMany({ where: { scope: "AGENTS", userId: null, date: { gte: dateKeyToDbDate(fromDay) } } }),
+  ]);
+  return toCalendarData(schedules, closures);
+}
 
 const CHUNK = 500;
 
@@ -41,6 +49,9 @@ export async function planCarry(db: Db, now: Date, only?: { assignmentIds?: read
     },
   });
 
+  const oldest = rows.reduce<DateKey | null>((min, r) => { const k = dbDateToDateKey(r.assignDate); return min === null || k < min ? k : min; }, null);
+  const calendar = oldest ? await loadAgentCalendar(db, oldest) : { schedules: [], closures: [] };
+
   const stopped = new Set<string>();
   const ids = [...new Set(rows.map((r) => r.customerId))];
   for (let i = 0; i < ids.length; i += CHUNK) {
@@ -58,7 +69,7 @@ export async function planCarry(db: Db, now: Date, only?: { assignmentIds?: read
       endOfToday: eligibilityCutoff,
       recentOrderCutoff,
       maxWorkingDays,
-      calendar: AGENT_CALENDAR,
+      calendar,
       agentActive: r.agent.agentStatus === "ACTIVE",
       customer: {
         blacklisted: r.customer.blacklisted,

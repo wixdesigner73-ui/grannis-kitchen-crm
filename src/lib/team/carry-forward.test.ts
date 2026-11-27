@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { decideCarry, ineligibleBecause, summarizeCarry, type CarryInput } from "@/lib/team/carry-forward";
+import { toCalendarData } from "@/lib/whatsapp/calendar-data";
 import { instantFromKarachi, startOfKarachiDay, addCalendarDays } from "@/lib/time";
 
 const EMPTY = { schedules: [], closures: [] }; // Monday to Saturday
@@ -85,5 +88,25 @@ describe("carry forward: summary", () => {
       { keep: false, reason: "NO_LONGER_ELIGIBLE", detail: "" },
     ]);
     expect(s).toEqual({ total: 4, kept: 1, returned: 3, byReason: { AGENT_DEACTIVATED: 0, CARRY_LIMIT: 2, NO_LONGER_ELIGIBLE: 1 } });
+  });
+});
+
+describe("carry forward: agent holidays from the duty calendar", () => {
+  const holiday = (date: string, scope: "AGENTS" | "WHATSAPP" = "AGENTS") =>
+    toCalendarData([], [{ scope, userId: null, date: new Date(`${date}T00:00:00Z`), kind: "HOLIDAY", startMinute: null, endMinute: null, label: "Test" }]);
+
+  it("a holiday row from the database does not use up the limit (Tue 27 is a holiday: Wed, Thu, Fri, Sat are the 3 days after Mon 26)", () => {
+    const calendar = holiday("2026-10-27");
+    expect(decideCarry(input({ today: "2026-10-30", calendar })).keep).toBe(true);
+    expect(decideCarry(input({ today: "2026-10-30" })).keep).toBe(false); // without the holiday the same day is over the limit
+  });
+  it("the WhatsApp operator's holiday does not count for agents", () => {
+    expect(decideCarry(input({ today: "2026-10-30", calendar: holiday("2026-10-27", "WHATSAPP") })).keep).toBe(false);
+  });
+  it("the database side loads the real calendar instead of a fixed Monday to Saturday", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/lib/team/carry-db.ts"), "utf8");
+    expect(src).not.toContain("AGENT_CALENDAR");
+    expect(src).toContain('scope: "AGENTS", userId: null');
+    expect(src).toContain("calendar,");
   });
 });
