@@ -44,7 +44,7 @@ describe("order status table", () => {
     expect(s("final", "Return Pending", "return_pending")).toMatchObject({ state: "RETURNED" });
     expect(s("final", "Return in Progress")).toMatchObject({ state: "RETURNED" });
     expect(s("final", "cancelled", "ops_rejected")).toMatchObject({ state: "CANCELLED" });
-    for (const w of ["dispatched", "In Transit", "out for delivery", "Picked By Courier", "attempted", "shipper advice"]) expect(s("final", w)).toMatchObject({ state: "SHIPPED" });
+    for (const w of ["dispatched", "In Transit", "out for delivery", "Picked By Courier", "attempted", "shipper advice", "waiting for advice", "Waiting For Advice"]) expect(s("final", w)).toMatchObject({ state: "SHIPPED" });
     for (const w of ["shipment booked", "ordered", "hold"]) expect(s("final", w)).toMatchObject({ state: "OPEN" });
     expect(s("pending", "ordered", "dispatched")).toMatchObject({ state: "OPEN" });
     expect(s("final", "", "delivered")).toMatchObject({ state: "DELIVERED" });

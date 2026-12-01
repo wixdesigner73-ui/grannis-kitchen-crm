@@ -16,7 +16,7 @@ const norm = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, "
 
 const SHIP_DELIVERED = ["delivered"];
 const SHIP_RETURNED = ["returned", "return pending", "return in progress"];
-const SHIP_SHIPPED = ["dispatched", "in transit", "out for delivery", "picked by courier", "attempted", "shipper advice"];
+const SHIP_SHIPPED = ["dispatched", "in transit", "out for delivery", "picked by courier", "attempted", "shipper advice", "waiting for advice"];
 const SHIP_OPEN = ["shipment booked", "ordered", "hold"];
 const OPS_RETURNED = ["returned", "return_pending"];
 const OPS_SHIPPED = ["dispatched", "in_transit", "out_for_delivery"];
@@ -51,7 +51,7 @@ export const STATUS_RULES: readonly { rule: number; when: string; result: string
   { rule: 4, when: "Shipping status is delivered", result: "DELIVERED" },
   { rule: 5, when: "Shipping status is returned, Return Pending or Return in Progress", result: "RETURNED" },
   { rule: 6, when: "Shipping status is cancelled", result: "CANCELLED" },
-  { rule: 7, when: "Shipping status is dispatched, In Transit, out for delivery, Picked By Courier, attempted or shipper advice", result: "SHIPPED" },
+  { rule: 7, when: "Shipping status is dispatched, In Transit, out for delivery, Picked By Courier, attempted, shipper advice or waiting for advice", result: "SHIPPED" },
   { rule: 8, when: "Shipping status is shipment booked, ordered or hold", result: "OPEN" },
   { rule: 9, when: "Shipping status is blank: Ops status decides (delivered, returned / return_pending, dispatched / in_transit / out_for_delivery, otherwise OPEN)", result: "DELIVERED / RETURNED / SHIPPED / OPEN" },
   { rule: 10, when: "Any other shipping word", result: "Held for the manager, never guessed" },

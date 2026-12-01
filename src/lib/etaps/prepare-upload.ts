@@ -16,7 +16,7 @@ import { planFingerprint, sha256Hex } from "@/lib/etaps/plan-hash";
 import { planUpsert, type ExistingOrder, type UpsertPlan } from "@/lib/etaps/plan-upsert";
 import { readXlsxGrid, yieldToEventLoop } from "@/lib/etaps/read-grid";
 import { readCsvGrid } from "@/lib/etaps/read-csv";
-import { adaptRealExport } from "@/lib/etaps/real-export";
+import { adaptRealExport, describeLayout } from "@/lib/etaps/real-export";
 import { draftBlockUntil, laterDay } from "@/lib/history/rules";
 import { issue } from "@/lib/etaps/issue";
 import { summariseUpload, type UploadSummary } from "@/lib/etaps/summarise";
@@ -109,17 +109,28 @@ export async function prepareUpload(db: Db, input: UploadInput): Promise<Prepare
   const limits = { maxBytes: (settings.UPLOAD_MAX_MB as number) * MB, maxRows };
   const grid = /.csv$/i.test(input.filename) ? readCsvGrid(input.bytes, limits) : await readXlsxGrid(input.bytes, limits);
   if (!grid.ok) return rejected(grid.errors);
+  // a byte-order mark in front of the first header (Excel and some exports add one) is not part of its name
+  const clean = { headers: grid.grid.headers.map((h) => (typeof h === "string" ? h.replace(/^\uFEFF/, "") : h)), dataRows: grid.grid.dataRows };
   // the real etaps export has its own column names and three status columns: turned into the template layout here
-  const real = adaptRealExport(grid.grid);
+  const real = adaptRealExport(clean);
 
   const parse = await parseReportAsync({
-    grid: real ? real.grid : grid.grid, windowMode: real ? "ROLLING" : undefined, kind: input.kind, filename: input.filename, uploadedAt: input.uploadedAt,
+    grid: real ? real.grid : clean, windowMode: real ? "ROLLING" : undefined, kind: input.kind, filename: input.filename, uploadedAt: input.uploadedAt,
     chosenDay: input.chosenDay, confirmedEmpty: input.confirmedEmpty, maxRows,
   });
   const issues = [...parse.issues];
   if (real) {
     const left = real.skipped.DRAFT + real.skipped.MERGED + real.skipped.DUPLICATE;
-    issues.push(issue("WARNING", "REAL_EXPORT_LAYOUT", `This is the etaps export layout. ${left} row(s) were left out (${real.skipped.DRAFT} draft, ${real.skipped.MERGED} merged, ${real.skipped.DUPLICATE} duplicate). The file has no Created By: a website invoice is a website order, a manual invoice counts as a sale with channel unknown and nobody is credited.`));
+    const who = real.usesCreatedBy
+      ? "Created by is used: names are matched through the etaps username screen, and a new name goes to that list (its manual orders wait there until you say who it is)."
+      : "The file has no Created by: a website invoice is a website order, a manual invoice counts as a sale with channel unknown and nobody is credited.";
+    issues.push(issue("WARNING", "REAL_EXPORT_LAYOUT", `This is the etaps export layout. ${left} row(s) were left out (${real.skipped.DRAFT} draft, ${real.skipped.MERGED} merged, ${real.skipped.DUPLICATE} duplicate). ${who}`));
+    if (real.shippingDatesUnreadable > 0) issues.push(issue("WARNING", "SHIPPING_DATE_UNREADABLE", `${real.shippingDatesUnreadable} Shipping date value(s) were not in the form YYYY-MM-DD HH:mm and were left blank; those orders were still loaded.`));
+  } else if (parse.issues.some((i) => i.code === "MISSING_COLUMN")) {
+    // a refused file says which layout it was taken for, and which headers it really has (header names only, never values)
+    const g = describeLayout(clean.headers);
+    const layoutText = g.layout === "ETAPS_EXPORT" ? `the etaps export layout, but it lacks: ${g.missingForExport.join(", ")}` : g.layout === "TEMPLATE" ? "the upload template layout" : "neither the etaps export nor the template";
+    issues.push(issue("ERROR", "LAYOUT_DETECTED", `Layout detected: ${layoutText}. Headers found (${g.headersFound.length}): ${g.headersFound.join(" | ")}.`));
   }
 
   if (parse.status === "NEEDS_CONFIRMATION") {
